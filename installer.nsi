@@ -63,6 +63,8 @@ Section
   Abort
   closed:
   RMDir /r "$INSTDIR\runtime"
+  RMDir /r "$INSTDIR\vlc"
+  Delete "$INSTDIR\dsp.dll"
   ; earlier versions installed readable source files
   Delete "$INSTDIR\wall5treet.py"
   Delete "$INSTDIR\effects.py"
@@ -72,6 +74,9 @@ Section
   SetOutPath "$INSTDIR"
   File /r "dist/Wall5Treet Player/*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  DetailPrint "Preparing the video engine..."
+  nsExec::Exec '"$INSTDIR\vlc\vlc-cache-gen.exe" "$INSTDIR\vlc\plugins"'
+  Pop $0
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${NAME}.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${NAME}.exe"
   WriteRegStr HKCU "Software\Classes\Wall5Treet.Media" "" "Media file"
@@ -92,6 +97,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   RMDir /r "$INSTDIR\runtime"
   RMDir /r "$INSTDIR\licenses"
+  RMDir /r "$INSTDIR\vlc"
+  Delete "$INSTDIR\vlc.pyc"
   Delete "$INSTDIR\${NAME}.exe"
   Delete "$INSTDIR\wall5treet.py"
   Delete "$INSTDIR\launcher.c"

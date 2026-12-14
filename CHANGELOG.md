@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6
+- New playback engine: VLC (libVLC), which uses the graphics card to decode video where it can.
+- Video is drawn directly by VLC, to reduce stutter and processor load.
+- Full screen controls now float in their own bar over the video.
+- More subtitle types: ASS, SSA and SUB as well as SRT and VTT.
+
 ## 1.5
 - Fixed video stuttering and freezing on some computers (graphics card decoding is now off by default).
 
