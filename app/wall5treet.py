@@ -1,6 +1,6 @@
 """Wall5Treet Player: offline desktop media player (Qt Multimedia + FFmpeg).
 (c) 2026 Kayiira Tonny, Wall5Treet Corporations. Licence: GPL-3.0."""
-import json, os, random, sys, re, threading, urllib.request, zlib
+import hashlib, json, os, random, subprocess, sys, re, tempfile, threading, urllib.request, zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QGraphicsView
     QDialog, QFormLayout, QCheckBox, QSpinBox, QTextBrowser, QDialogButtonBox)
 import effects
 
-VERSION = "1.2"   # set by build.sh
+VERSION = "1.3"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -156,15 +156,40 @@ class Icon(QPushButton):
                 for y in (-1, 1): g.drawLine(x * 8, y * 8, x * 3, y * 8); g.drawLine(x * 8, y * 8, x * 8, y * 3)
 
 class Updates(QObject):
-    result = Signal(str, str, bool)   # newest version, page, asked by the user
+    """Finds newer releases on GitHub and downloads their installer in the background."""
+    result = Signal(object, bool)     # release details (or None), asked by the user
+    progress = Signal(int)
+    finished = Signal(str, str)       # installer path, error message
+
+    def open(self, url):
+        return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Wall5Treet-Player"}), timeout=20)
     def check(self, asked):
         def work():
             try:
-                req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest", headers={"User-Agent": "Wall5Treet-Player"})
-                with urllib.request.urlopen(req, timeout=10) as r: data = json.load(r)
-                self.result.emit(str(data["tag_name"]).lstrip("v"), str(data["html_url"]), asked)
+                with self.open(f"https://api.github.com/repos/{REPO}/releases/latest") as r: data = json.load(r)
+                asset = next((a for a in data.get("assets", []) if str(a.get("name", "")).endswith("Setup.exe")), {})
+                self.result.emit({"version": str(data["tag_name"]).lstrip("v"), "page": str(data["html_url"]),
+                    "url": str(asset.get("browser_download_url", "")), "size": int(asset.get("size", 0)), "digest": str(asset.get("digest") or "")}, asked)
             except Exception:
-                self.result.emit("", "", asked)
+                self.result.emit(None, asked)
+        threading.Thread(target=work, daemon=True).start()
+    def download(self, release):
+        def work():
+            try:
+                url, size = release["url"], release["size"]
+                if not url.startswith(f"https://github.com/{REPO}/releases/download/"): raise ValueError("unexpected download address")
+                path = os.path.join(tempfile.mkdtemp(prefix="wall5treet-"), f"Wall5Treet-Setup-{'.'.join(map(str, number(release['version'])))}.exe")
+                check, got, shown = hashlib.sha256(), 0, -1
+                with self.open(url) as r, open(path, "wb") as f:
+                    while chunk := r.read(65536):
+                        f.write(chunk); check.update(chunk); got += len(chunk)
+                        percent = min(99, got * 100 // max(1, size))
+                        if percent != shown: shown = percent; self.progress.emit(percent)
+                if got != size: raise ValueError("the download was cut off")
+                if release["digest"].startswith("sha256:") and release["digest"][7:] != check.hexdigest(): raise ValueError("the file is damaged")
+                self.finished.emit(path, "")
+            except Exception as e:
+                self.finished.emit("", str(e))
         threading.Thread(target=work, daemon=True).start()
 
 def number(v): return tuple(int(x) for x in re.findall(r"\d+", v))
@@ -232,7 +257,9 @@ class Player(QMainWindow):
         self.picture = effects.Video(self.media, self.screen.video.videoSink(), self.store)
         self.sound = effects.Audio(self.media, self.audio, self.store)
         self.devices = QMediaDevices(self); self.devices.audioOutputsChanged.connect(self.sound.device_changed)
+        self.release, self.installer, self.downloading = None, "", False
         self.updates = Updates(self); self.updates.result.connect(self.on_update)
+        self.updates.progress.connect(self.on_download); self.updates.finished.connect(self.on_downloaded)
         self.build_ui(); self.build_menus(); self.build_offer()
         self.screen.resized.connect(self.place_overlays)
         self.media.positionChanged.connect(self.on_position); self.media.durationChanged.connect(self.on_duration)
@@ -257,6 +284,7 @@ class Player(QMainWindow):
         head.addWidget(Mark()); brand = QLabel(f'WALL<span style="color:{GOLD}">5</span>TREET'); brand.setObjectName("brand"); head.addWidget(brand)
         self.title = QLabel(""); self.title.setObjectName("title"); self.title.setAlignment(Qt.AlignCenter)
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); head.addWidget(self.title, 1)
+        self.update_btn = self.button(head, self.chip(""), self.update_action, "Get the new version"); self.update_btn.hide()
         self.button(head, self.chip("Open"), self.open_files, "Open files (Ctrl+O)")
         self.menu_btn = self.chip("Menu"); head.addWidget(self.menu_btn); box.addWidget(self.head)
         box.addWidget(self.screen, 1)
@@ -413,12 +441,43 @@ class Player(QMainWindow):
         else: self.box.addWidget(self.bar)
         self.bar.setProperty("floating", on); self.bar.style().unpolish(self.bar); self.bar.style().polish(self.bar); self.bar.show(); self.bar.raise_()
 
-    def on_update(self, version, page, asked):
-        if version and number(version) > number(VERSION) and page.startswith(f"https://github.com/{REPO}/"):
-            if QMessageBox.question(self, "Update available", f"Version {version} is available. You have {VERSION}.\nOpen the download page?") == QMessageBox.Yes:
-                QDesktopServices.openUrl(QUrl(page))
+    # updates: the start-up check only shows a button; nothing is downloaded until the user agrees
+    def on_update(self, release, asked):
+        if release and number(release["version"]) > number(VERSION):
+            if not self.downloading and not self.installer:
+                self.release = release; self.update_btn.setText(f"Update {release['version']} available"); self.update_btn.show()
+            if asked: self.update_action()
         elif asked:
-            QMessageBox.information(self, "Updates", "You have the newest version." if version else "Could not check. Connect to the internet and try again.")
+            QMessageBox.information(self, "Updates", "You have the newest version." if release else "Could not check. Connect to the internet and try again.")
+    def update_action(self):
+        if self.installer: return self.offer_install()
+        if self.downloading: return QMessageBox.information(self, "Update", "The update is downloading. You can keep watching.")
+        r = self.release
+        if not r: return
+        if not r["url"]:   # no installer attached to the release: show its page instead
+            if r["page"].startswith(f"https://github.com/{REPO}/"): QDesktopServices.openUrl(QUrl(r["page"]))
+            return
+        if QMessageBox.question(self, "Update available", f"Version {r['version']} is available ({r['size'] / 1048576:.0f} MB). You have {VERSION}.\n"
+                "Download it now? You can keep watching while it downloads.") != QMessageBox.Yes: return
+        self.downloading = True; self.on_download(0); self.updates.download(r)
+    def on_download(self, percent): self.update_btn.setText(f"Downloading update {percent}%")
+    def on_downloaded(self, path, error):
+        self.downloading = False
+        if error:
+            self.update_btn.setText(f"Update {self.release['version']} available")
+            self.screen.say("Update download failed: " + error, 6000); return
+        self.installer = path; self.update_btn.setText("Install update"); self.screen.say("Update downloaded", 4000)
+        if not self.full: self.offer_install()
+    def offer_install(self):
+        if QMessageBox.question(self, "Update ready", "The update has downloaded. Install it now?\nThe player will close and the installer will open.") != QMessageBox.Yes: return
+        command = f'"{self.installer}"'
+        if (HERE / "Uninstall.exe").is_file(): command += f" /D={HERE}"   # NSIS: same folder; must be last and unquoted
+        try: subprocess.Popen(command)
+        except OSError as e:
+            self.installer = ""; self.update_btn.setText(f"Update {self.release['version']} available")
+            return QMessageBox.warning(self, "Update", f"The installer could not start: {e}")
+        self.close()
+
     def fill_queue(self):
         m = self.queue_menu; m.clear()
         if not self.files: m.addAction("Nothing queued").setEnabled(False); return
