@@ -57,11 +57,18 @@ Section
   retry:
   ClearErrors
   Delete "$INSTDIR\runtime\pythonw.exe"
+  Delete "$INSTDIR\${NAME}.exe"
   IfErrors 0 closed
   MessageBox MB_RETRYCANCEL "Please close Wall5Treet Player, then click Retry." /SD IDCANCEL IDRETRY retry
   Abort
   closed:
   RMDir /r "$INSTDIR\runtime"
+  ; earlier versions installed readable source files
+  Delete "$INSTDIR\wall5treet.py"
+  Delete "$INSTDIR\effects.py"
+  Delete "$INSTDIR\dsp.c"
+  Delete "$INSTDIR\launcher.c"
+  RMDir /r "$INSTDIR\__pycache__"
   SetOutPath "$INSTDIR"
   File /r "dist/Wall5Treet Player/*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -91,6 +98,8 @@ Section "Uninstall"
   Delete "$INSTDIR\effects.py"
   Delete "$INSTDIR\dsp.c"
   Delete "$INSTDIR\dsp.dll"
+  Delete "$INSTDIR\wall5treet.pyc"
+  Delete "$INSTDIR\effects.pyc"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\Uninstall.exe"

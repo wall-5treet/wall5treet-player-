@@ -35,9 +35,18 @@ BEGIN
 END
 VER
 x86_64-w64-mingw32-gcc -shared -O3 -s -o build/dsp.dll app/dsp.c -lm
+# ship compiled bytecode instead of readable source; it must be made by the same Python version as the player uses
+MAMBA_ROOT_PREFIX="$PWD/root" mm/bin/micromamba create -y -q -p "$PWD/build/py312" -c conda-forge --override-channels python=3.12
+cp app/effects.py build/effects.py
+build/py312/bin/python -c "
+import py_compile
+for n in ('wall5treet', 'effects'):
+    py_compile.compile(f'build/{n}.py', cfile=f'build/{n}.pyc', dfile=f'{n}.py', optimize=2, doraise=True,
+                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+"
 x86_64-w64-mingw32-windres build/icon.rc build/icon.o
-x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows launcher.c build/icon.o -o build/launcher.exe
-build/venv/bin/python assemble.py
+x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows launcher.c build/icon.o -o build/launcher.exe -lshell32
+REPO="$REPO" build/venv/bin/python assemble.py
 cp build/launcher.exe "dist/Wall5Treet Player/Wall5Treet Player.exe"
 makensis -V2 -DVERSION="$VERSION" installer.nsi
 ls -l "Wall5Treet Player Setup.exe"

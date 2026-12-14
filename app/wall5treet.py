@@ -21,9 +21,11 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QGraphicsView
     QGraphicsTextItem, QGraphicsDropShadowEffect, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
     QComboBox, QFileDialog, QInputDialog, QMenu, QMessageBox, QFrame, QSizePolicy, QToolTip,
     QDialog, QFormLayout, QCheckBox, QSpinBox, QTextBrowser, QDialogButtonBox)
+from PySide6.QtGui import QOpenGLContext
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 import effects
 
-VERSION = "1.3"   # set by build.sh
+VERSION = "1.4"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -200,14 +202,22 @@ class Screen(QGraphicsView):
     def __init__(self):
         super().__init__()
         self.setScene(QGraphicsScene(self)); self.setFrameShape(QFrame.NoFrame)
-        self.setBackgroundBrush(QBrush(QColor("black"))); self.setStyleSheet("QGraphicsView { background: black; border: 0 }"); self.setRenderHint(QPainter.SmoothPixmapTransform)
+        self.setBackgroundBrush(QBrush(QColor("black"))); self.setStyleSheet("QGraphicsView { background: black; border: 0 }"); 
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFocusPolicy(Qt.NoFocus); self.setAcceptDrops(False); self.setMouseTracking(True)
         self.video = QGraphicsVideoItem(); self.scene().addItem(self.video)
         self.sub = self._text(); self.note = self._text()
         self.mode, self.angle, self.sub_size = Qt.KeepAspectRatio, 0, 24
+        self.sub.hide(); self.note.hide()   # an empty shadowed text item still costs time on every frame
         self.single = QTimer(self, singleShot=True, interval=250); self.single.timeout.connect(self.clicked)
-        self.clear = QTimer(self, singleShot=True); self.clear.timeout.connect(lambda: self.note.setPlainText(""))
+        self.clear = QTimer(self, singleShot=True); self.clear.timeout.connect(self.note.hide)
+        self.sub.document().contentsChanged.connect(lambda: self.sub.setVisible(bool(self.sub.toPlainText())))
+    def use_graphics_card(self):
+        """Scale and paint the picture on the graphics card when it offers OpenGL 2 or newer."""
+        context = QOpenGLContext()
+        if not context.create() or context.format().majorVersion() < 2: return False
+        self.setViewport(QOpenGLWidget()); self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        self.viewport().setMouseTracking(True); return True
     def _text(self):
         t = QGraphicsTextItem(); t.setDefaultTextColor(QColor("white"))
         glow = QGraphicsDropShadowEffect(); glow.setBlurRadius(5); glow.setOffset(1, 1); glow.setColor(QColor("black"))
@@ -228,7 +238,7 @@ class Screen(QGraphicsView):
         self.note.setPos(8, 6)
     def say(self, text, ms=1800):
         self.note.setFont(QFont("Consolas", 13)); self.note.setDefaultTextColor(QColor("#f2b83b"))
-        self.note.setPlainText(text); self.clear.start(ms)
+        self.note.setPlainText(text); self.note.show(); self.clear.start(ms)
     def resizeEvent(self, e): super().resizeEvent(e); self.layout_items(); self.resized.emit()
     idle = True
     def set_idle(self, on): self.idle = on; self.video.setVisible(not on); self.viewport().update()
@@ -254,6 +264,10 @@ class Player(QMainWindow):
         self.offer_time, self.effects_window = 0, None
         self.media = QMediaPlayer(self); self.audio = QAudioOutput(self); self.media.setAudioOutput(self.audio)
         self.screen = Screen()
+        self.hardware = "--software" not in sys.argv and self.store.value("hw_decode", True, type=bool)
+        if not (self.hardware and self.screen.use_graphics_card()): pass   # plain drawing still works
+        else: self.screen.setRenderHint(QPainter.SmoothPixmapTransform)
+        self.watch = QTimer(self, singleShot=True, interval=3500); self.watch.timeout.connect(self.check_picture)
         self.picture = effects.Video(self.media, self.screen.video.videoSink(), self.store)
         self.sound = effects.Audio(self.media, self.audio, self.store)
         self.devices = QMediaDevices(self); self.devices.audioOutputsChanged.connect(self.sound.device_changed)
@@ -370,13 +384,14 @@ class Player(QMainWindow):
             <li><b>conda-forge</b> &ndash; packaged builds of the above</li><li><b>MinGW-w64</b> and <b>NSIS</b> &ndash; launcher and installer</li></ul>
             <p>These projects belong to their own authors and do not endorse this player.</p>
             <h3>Licence</h3><p>Free software under the GNU General Public License version 3. It comes with no warranty.
-            You may share and change it under that licence. The source code is in the installation folder, and the licences of
-            bundled components are in its <i>licenses</i> folder.</p>""")
+            You may share and change it under that licence. The source code is at
+            <a style="color:{GOLD}" href="https://github.com/{REPO}">github.com/{REPO}</a>, and the licences of
+            bundled components are in the <i>licenses</i> folder of the installation.</p>""")
         buttons = QDialogButtonBox(QDialogButtonBox.Close); buttons.rejected.connect(d.reject); box.addWidget(buttons); d.exec()
 
     # preferences and effects
     DEFAULTS = {"resume": "ask", "skip": 10, "auto_subs": True, "remember_volume": True, "pause_minimised": False,
-                "sub_size": 24, "sub_colour": "#ffffff", "hide_after": 3, "hardware": False}
+                "sub_size": 24, "sub_colour": "#ffffff", "hide_after": 3, "hw_decode": True}
     def pref(self, name):
         d = self.DEFAULTS[name]; return self.store.value(name, d, type=type(d))
     def apply_preferences(self):
@@ -397,10 +412,10 @@ class Player(QMainWindow):
             "remember_volume": check("remember_volume", "Remember the volume"), "pause_minimised": check("pause_minimised", "Pause video when the window is minimised"),
             "auto_subs": check("auto_subs", "Load subtitle files with the same name"), "sub_size": spin("sub_size", 12, 60, " pt"),
             "sub_colour": combo("sub_colour", [("White", "#ffffff"), ("Yellow", "#ffe14d"), ("Green", "#7dffb0")]),
-            "hardware": check("hardware", "Use graphics card decoding (after restart)")}
+            "hw_decode": check("hw_decode", "Use the graphics card (recommended, after restart)")}
         for label, name in [("When reopening a video", "resume"), ("Jump buttons move", "skip"), ("Full screen controls hide after", "hide_after"),
                             ("Sound", "remember_volume"), ("Window", "pause_minimised"), ("Subtitles", "auto_subs"), ("Subtitle size", "sub_size"),
-                            ("Subtitle colour", "sub_colour"), ("Performance", "hardware")]:
+                            ("Subtitle colour", "sub_colour"), ("Performance", "hw_decode")]:
             form.addRow(label, fields[name])
         forget = QPushButton("Forget remembered positions"); form.addRow("Privacy", forget)
         def clear_positions():
@@ -528,6 +543,7 @@ class Player(QMainWindow):
     def play(self, i):
         if not 0 <= i < len(self.files): return
         self.save_position(); self.hide_offer(); self.index = i; p = self.files[i]
+        self.picture.last = None; self.watch.stop()
         self.cues, self.sub_delay, self.a, self.b = [], 0, None, None; self.screen.sub.setPlainText(""); self.ab_btn.setText("A-B")
         self.pending_resume = int(self.store.value(self.key(p), 0))
         self.media.setSource(QUrl(p) if "://" in p else QUrl.fromLocalFile(p))
@@ -569,7 +585,17 @@ class Player(QMainWindow):
             import ctypes
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if playing else 0x80000000)
         if not playing: self.save_position()
+    def check_picture(self):
+        """Some cards cannot decode some formats (often AV1): reopen in compatibility mode if no picture arrives."""
+        if (not self.hardware or self.picture.last is not None or not self.media.hasVideo()
+                or self.media.playbackState() != QMediaPlayer.PlayingState or self.media.position() < 1500): return
+        exe = HERE / "Wall5Treet Player.exe"
+        start = [str(exe)] if exe.is_file() else [sys.executable, str(Path(__file__))]
+        try: subprocess.Popen(start + ["--software"] + self.files[self.index:self.index + 40])
+        except OSError: return self.screen.say("This video needs graphics card decoding turned off (Preferences)", 8000)
+        self.close()
     def on_status(self, status):
+        if status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia) and self.hardware: self.watch.start()
         if status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia) and self.pending_resume:
             t, self.pending_resume = self.pending_resume, 0
             mode = self.pref("resume")
@@ -699,13 +725,14 @@ def main():
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Wall5Treet.Player")
-    # Software decoding is the default: graphics-card decoding fails on some codecs (AV1 on older cards).
-    if not QSettings("Wall5Treet", "Player").value("hardware", False, type=bool):
+    # The graphics card does the decoding unless switched off, or unless it could not show a file.
+    if "--software" in sys.argv or not QSettings("Wall5Treet", "Player").value("hw_decode", True, type=bool):
         os.environ["QT_FFMPEG_DECODING_HW_DEVICE_TYPES"] = "none"
     app = QApplication(sys.argv); app.setApplicationName("Wall5Treet Player"); theme(app)
     app.setWindowIcon(QIcon(str(HERE / "icon.ico")))
     w = Player(); w.show()
-    if sys.argv[1:]: QTimer.singleShot(0, lambda: w.add(sys.argv[1:]))
+    files = [a for a in sys.argv[1:] if a != "--software"]
+    if files: QTimer.singleShot(0, lambda: w.add(files))
     sys.exit(app.exec())
 
 if __name__ == "__main__":

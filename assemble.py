@@ -13,7 +13,7 @@ sp=env/'Lib/site-packages'
 shutil.copytree(sp/'shiboken6',rt/'Lib/site-packages/shiboken6',ignore=shutil.ignore_patterns('__pycache__','*.pyi','*.lib'))
 copied+=list((rt/'Lib/site-packages/shiboken6').rglob('*.pyd'))+list((rt/'Lib/site-packages/shiboken6').rglob('*.dll'))
 P=sp/'PySide6'
-for p in list(P.glob('*.py'))+list(P.glob('*.dll'))+[x for m in ('Core','Gui','Widgets','Multimedia','MultimediaWidgets','Network') for x in P.glob(f'Qt{m}.*pyd')]:
+for p in list(P.glob('*.py'))+list(P.glob('*.dll'))+[x for m in ('Core','Gui','Widgets','Multimedia','MultimediaWidgets','Network','OpenGL','OpenGLWidgets') for x in P.glob(f'Qt{m}.*pyd')]:
     d=cp(p,'Lib/site-packages/PySide6/'+p.name)
     if d.suffix!='.py': copied.append(d)
 if (P/'support').is_dir(): shutil.copytree(P/'support',rt/'Lib/site-packages/PySide6/support',ignore=shutil.ignore_patterns('__pycache__'))
@@ -52,6 +52,8 @@ while todo:
         else: missing.add(n)
     pe.close()
 print('system/missing:',sorted(missing))
+# the player's own exe hosts Python, so the generic python programs are not shipped
+for f in ('python.exe','pythonw.exe'): (rt/f).unlink()
 # licences of every bundled package
 lic=out/'licenses'; lic.mkdir()
 root=Path('root/pkgs')
@@ -61,5 +63,5 @@ for m in (env/'conda-meta').glob('*.json'):
     j=json.load(open(m)); rows.append(f"{j['name']} {j['version']}  ({j.get('license','?')})  {j.get('url','')}")
     for src in root.rglob(f"{j['name']}-{j['version']}-{j['build']}/info/licenses"):
         shutil.copytree(src,lic/j['name'],dirs_exist_ok=True)
-(lic/'PACKAGES.txt').write_text("Wall5Treet Player is free software under the GPL-3.0. Its source is wall5treet.py and launcher.c.\nEncoder libraries (x264, x265, SVT-AV1, aom) and librsvg are replaced by empty placeholders, since a player does not use them.\nBundled packages (from conda-forge):\n\n"+"\n".join(sorted(rows))+"\n")
-for f in ['build/wall5treet.py','app/effects.py','app/dsp.c','build/dsp.dll','launcher.c','app/icon.ico','LICENSE']: shutil.copy2(f,out)
+(lic/'PACKAGES.txt').write_text("Wall5Treet Player is free software under the GPL-3.0. Source code: https://github.com/"+os.environ.get('REPO','')+"\nEncoder libraries (x264, x265, SVT-AV1, aom) and librsvg are replaced by empty placeholders, since a player does not use them.\nBundled packages (from conda-forge):\n\n"+"\n".join(sorted(rows))+"\n")
+for f in ['build/wall5treet.pyc','build/effects.pyc','build/dsp.dll','app/icon.ico','LICENSE']: shutil.copy2(f,out)
