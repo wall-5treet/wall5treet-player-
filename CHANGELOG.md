@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.2
+- On-screen messages and the volume display now use the Wall5Treet style.
+- Subtitles use the same font as the player.
+
 ## 1.6.1
 - Fixed the player closing when the volume was changed.
 
