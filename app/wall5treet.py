@@ -12,7 +12,7 @@ if sys.platform == "win32" and RUNTIME.is_dir():
     os.environ["QT_PLUGIN_PATH"] = str(RUNTIME / "Library" / "lib" / "qt6" / "plugins")
 sys.path.insert(0, str(HERE))
 
-from PySide6.QtCore import Qt, QUrl, QTimer, QSettings, QRectF, QPointF, QObject, Signal
+from PySide6.QtCore import Qt, QUrl, QTimer, QSettings, QRectF, QPoint, QPointF, QObject, Signal
 from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPolygonF, QDesktopServices, QCursor
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedLayout, QPushButton, QLabel,
     QComboBox, QFileDialog, QInputDialog, QMenu, QMessageBox, QSizePolicy, QToolTip,
@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 import effects
 from effects import vlc
 
-VERSION = "1.6.1"   # set by build.sh
+VERSION = "1.6.2"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -189,6 +189,32 @@ class Surface(QWidget):
         self.setAttribute(Qt.WA_OpaquePaintEvent); self.setMouseTracking(True)
     def paintEvent(self, e): QPainter(self).fillRect(self.rect(), QColor("black"))
 
+class Note(QWidget):
+    """The player's own on-screen message: a small window over the top left of the picture."""
+    BARS = 20
+    def __init__(self, parent):
+        super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
+        self.setAttribute(Qt.WA_ShowWithoutActivating); self.setWindowOpacity(0.93)
+        self.text, self.level = "", None
+        self.setFont(QFont("Segoe UI", 12, QFont.DemiBold))
+        self.timer = QTimer(self, singleShot=True); self.timer.timeout.connect(self.hide)
+    def message(self, text, ms, level, widest):
+        self.text, self.level = text, level
+        need = self.fontMetrics().horizontalAdvance(text) + 36
+        if level is not None: need = max(need, self.BARS * 7 + 32)
+        self.resize(max(80, min(need, widest)), 40 if level is None else 70)
+        self.timer.start(ms); self.update()
+    def paintEvent(self, e):
+        g = QPainter(self); w, h = self.width(), self.height()
+        g.fillRect(self.rect(), QColor(BG)); g.setPen(QColor(GOLD)); g.drawRect(0, 0, w - 1, h - 1)
+        g.fillRect(QRectF(0, 0, 4, h), QColor(GOLD)); g.setPen(QColor(INK))
+        g.drawText(QRectF(18, 0, w - 30, 40), Qt.AlignVCenter | Qt.AlignLeft, g.fontMetrics().elidedText(self.text, Qt.ElideMiddle, w - 30))
+        if self.level is None: return
+        for i in range(self.BARS):
+            bar, step = 4 + i * 0.9, (i + 1) * 200 / self.BARS
+            on = GREEN if step > 100 else GOLD
+            g.fillRect(QRectF(18 + i * 7, h - 10 - bar, 5, bar), QColor(on if step - 5 <= self.level else LINE))
+
 class Screen(QWidget):
     clicked, doubled, wheeled, moved, resized = Signal(), Signal(), Signal(int), Signal(), Signal()
     def __init__(self):
@@ -208,7 +234,7 @@ class Screen(QWidget):
     def wheelEvent(self, e): self.wheeled.emit(5 if e.angleDelta().y() > 0 else -5)
 
 class Player(QMainWindow):
-    floater = None
+    floater = note = None
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Wall5Treet Player"); self.resize(1150, 720); self.setMinimumSize(900, 520); self.setAcceptDrops(True)
@@ -219,7 +245,7 @@ class Player(QMainWindow):
         self.volume, self.muted, self.angle, self.zoom, self.aspect = 80, False, 0, 100, "fit"
         self.length, self.sub_delay, self.sub_file, self.started, self.ended, self.was_playing = 0, 0, "", False, False, False
         self.cursor_at = QCursor.pos()
-        self.screen = Screen()
+        self.screen = Screen(); self.note = Note(self)
         self.engine, self.fx = effects.Engine(), effects.Effects(self.store)
         self.release, self.installer, self.downloading = None, "", False
         self.updates = Updates(self); self.updates.result.connect(self.on_update)
@@ -240,7 +266,7 @@ class Player(QMainWindow):
     def engine_options(self):
         out = ["--avcodec-hw=" + ("any" if self.pref("hardware") else "none"),
                f"--sub-text-scale={max(10, min(500, self.pref('sub_size') * 100 // 24))}",
-               f"--freetype-color={int(self.pref('sub_colour')[1:], 16)}"]
+               f"--freetype-color={int(self.pref('sub_colour')[1:], 16)}", "--freetype-font=Segoe UI"]   # subtitles match the player
         if not self.pref("auto_subs"): out.append("--no-sub-autodetect-file")
         return out + self.fx.options(self.angle)
     def build_engine(self):
@@ -512,13 +538,13 @@ class Player(QMainWindow):
 
     # playback
     def key(self, p): return "pos/" + re.sub(r"[\\/]", "|", p)
-    def say(self, text, ms=1800):
-        """A short message on the video, drawn by VLC itself."""
-        mp, o = self.mp, vlc.VideoMarqueeOption
-        mp.video_set_marquee_int(o.Enable, 1); mp.video_set_marquee_int(o.Timeout, ms); mp.video_set_marquee_int(o.Position, 5)
-        mp.video_set_marquee_int(o.X, 12); mp.video_set_marquee_int(o.Y, 10); mp.video_set_marquee_int(o.Color, int(GOLD[1:], 16))
-        # VLC reads "%" as a date code and "$" as a variable. A lone "%" closes the whole program on Windows, so both are doubled.
-        mp.video_set_marquee_string(o.Text, text.replace("%", "%%").replace("$", "$$"))
+    def say(self, text, ms=1800, level=None):
+        """A short message over the picture, in the player's own style."""
+        if not self.isVisible() or self.isMinimized(): return
+        self.note.message(text, ms, level, max(200, self.screen.width() - 32))
+        self.place_note(); self.note.show()
+    def place_note(self):
+        if self.note: self.note.move(self.screen.mapToGlobal(self.screen.rect().topLeft()) + QPoint(16, 16))
     def position(self): return max(0, self.mp.get_time())
     def go(self, t):
         t = max(0, int(t))
@@ -630,7 +656,7 @@ class Player(QMainWindow):
         self.vol.setValue(v); self.vol_text.setText(f"{v}%"); self.store.setValue("volume", v)
         if v and self.muted: self.mute()
         self.mp.audio_set_volume(v)
-        if not quiet: self.say(f"Volume {v}%")
+        if not quiet: self.say(f"Volume  {v}%", level=v)
     def mute(self):
         self.muted = not self.muted; self.mp.audio_set_mute(self.muted)
         self.mute_btn.set_kind("muted" if self.muted else "sound")
@@ -656,7 +682,7 @@ class Player(QMainWindow):
         self.fit_picture()
     def fit_picture(self):
         """Aspect ratio and zoom, using VLC's own scaling and cropping."""
-        self.place_controls()
+        self.place_controls(); self.place_note()
         mp = self.mp
         if not mp: return
         w, h = max(1, self.screen.width()), max(1, self.screen.height())
@@ -706,13 +732,14 @@ class Player(QMainWindow):
     def dropEvent(self, e): self.add([u.toLocalFile() or u.toString() for u in e.mimeData().urls()])
     def changeEvent(self, e):
         super().changeEvent(e)
+        if self.note and self.isMinimized(): self.note.hide()
         if (e.type() == e.Type.WindowStateChange and self.isMinimized() and self.pref("pause_minimised")
                 and self.mp.get_state() == vlc.State.Playing and self.mp.has_vout()): self.mp.set_pause(1)
     def moveEvent(self, e):
-        super().moveEvent(e)
+        super().moveEvent(e); self.place_note()
         if getattr(self, "full", False): self.place_controls()
     def closeEvent(self, e):
-        self.save_position(); self.poller.stop(); self.saver.stop(); self.rebuild.stop(); self.leave_full(); self.mp.stop(); super().closeEvent(e)
+        self.save_position(); self.poller.stop(); self.saver.stop(); self.rebuild.stop(); self.leave_full(); self.note.hide(); self.mp.stop(); super().closeEvent(e)
 
 def theme(app):
     app.setStyle("Fusion"); pal = QPalette()
