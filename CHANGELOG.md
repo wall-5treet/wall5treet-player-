@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7
+- Installs in Program Files for every user of the PC. Windows asks for administrator permission.
+- Right-click the video to open the menu.
+- Open recent: your last ten files.
+- Press V for the next subtitle and B for the next audio track.
+
 ## 1.6.2
 - On-screen messages and the volume display now use the Wall5Treet style.
 - Subtitles use the same font as the player.
