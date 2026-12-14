@@ -31,19 +31,27 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: build
-      - name: Install the player and play a video
+      - name: Upgrade from the current release and play a video
         shell: pwsh
-        timeout-minutes: 8
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern "*Setup.exe" --dir old
+          Start-Process (Get-ChildItem old\*Setup.exe).FullName -ArgumentList "/S" -Wait
           Start-Process ".\Wall5Treet Player Setup.exe" -ArgumentList "/S" -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\Wall5Treet Player\Wall5Treet Player.exe"
-          if (-not (Test-Path $exe)) { throw "The player was not installed" }
+          $dir = "$env:ProgramFiles\Wall5Treet Player"
+          $exe = "$dir\Wall5Treet Player.exe"
+          if (-not (Test-Path $exe)) { throw "The player was not installed in Program Files" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Wall5Treet Player\Wall5Treet Player.exe") { throw "The old copy was left behind" }
           $report = "$PWD\report.json"
           $video = "$PWD\test-video.mp4"
           $p = Start-Process $exe -ArgumentList "--selftest", "`"$report`"", "`"$video`"" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "The player did not finish the test" }
           if (Test-Path $report) { Get-Content $report } else { throw "The player wrote no report" }
           if (-not (Get-Content $report -Raw | ConvertFrom-Json).ok) { throw "The video did not play properly" }
+          Start-Process "$dir\Uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait
+          if (Test-Path $exe) { throw "Uninstall did not remove the player" }
 
   release:
     needs: [build, test-on-windows]
