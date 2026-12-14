@@ -1,6 +1,6 @@
 """Wall5Treet Player: offline desktop media player on the VLC engine (libVLC).
 (c) 2026 Kayiira Tonny, Wall5Treet Corporations. Licence: GPL-3.0."""
-import hashlib, json, os, random, subprocess, sys, re, tempfile, threading, traceback, urllib.request, zlib
+import hashlib, json, os, random, subprocess, sys, re, tempfile, threading, time, traceback, urllib.request, zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -12,7 +12,8 @@ if sys.platform == "win32" and RUNTIME.is_dir():
     os.environ["QT_PLUGIN_PATH"] = str(RUNTIME / "Library" / "lib" / "qt6" / "plugins")
 sys.path.insert(0, str(HERE))
 
-from PySide6.QtCore import Qt, QUrl, QTimer, QSettings, QRectF, QPoint, QPointF, QObject, Signal
+from PySide6.QtCore import Qt, QUrl, QTimer, QSettings, QRectF, QPoint, QPointF, QObject, Signal, QLockFile
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPolygonF, QDesktopServices, QCursor
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedLayout, QPushButton, QLabel,
     QComboBox, QFileDialog, QInputDialog, QMenu, QMessageBox, QSizePolicy, QToolTip,
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 import effects
 from effects import vlc
 
-VERSION = "1.7"   # set by build.sh
+VERSION = "1.7.1"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -234,10 +235,92 @@ class Screen(QWidget):
     def contextMenuEvent(self, e): self.single.stop(); self.menu.emit()
     def wheelEvent(self, e): self.wheeled.emit(5 if e.angleDelta().y() > 0 else -5)
 
-class Player(QMainWindow):
-    floater = note = None
+# ---- the right-click menu in Windows Explorer
+MENU_VERBS = [("Wall5Treet.Play", "Play with Wall5Treet Player", ""),
+              ("Wall5Treet.Enqueue", "Add to Wall5Treet Player's Playlist", "--enqueue ")]
+
+def explorer_menu(on):
+    """Add or remove the two entries for the current user (no administrator rights needed).
+    Written again at every start, so the path stays right if the program is moved."""
+    exe = HERE / "Wall5Treet Player.exe"
+    if sys.platform != "win32" or not exe.is_file(): return
+    import ctypes, winreg
+    places = [rf"Software\Classes\SystemFileAssociations\.{e}\shell" for e in sorted(MEDIA)] + [r"Software\Classes\Directory\shell"]
+    for place in places:
+        for verb, label, flag in MENU_VERBS:
+            key = place + "\\" + verb
+            try:
+                if on:
+                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+                        winreg.SetValueEx(k, "MUIVerb", 0, winreg.REG_SZ, label)
+                        winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, f'"{exe}",0')
+                        winreg.SetValueEx(k, "MultiSelectModel", 0, winreg.REG_SZ, "Player")   # allow many selected files
+                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key + r"\command") as k:
+                        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"{exe}" {flag}"%1"')
+                else:
+                    for gone in (key + r"\command", key):
+                        try: winreg.DeleteKey(winreg.HKEY_CURRENT_USER, gone)
+                        except FileNotFoundError: pass
+            except OSError: pass      # a locked-down PC: the player still works without the menu
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+
+# ---- one window only: later launches hand their files to the first
+class SingleInstance(QObject):
+    received = Signal(list, bool)     # paths, add to the playlist instead of replacing
     def __init__(self):
         super().__init__()
+        self.name = "Wall5TreetPlayer-" + re.sub(r"\W", "", os.environ.get("USERNAME") or os.environ.get("USER") or "user")
+        self.lock = QLockFile(os.path.join(tempfile.gettempdir(), self.name + ".lock")); self.lock.setStaleLockTime(0)
+        self.server = None
+    def first(self):
+        """True for the copy that owns the window. The lock decides, even when many start at once."""
+        if not self.lock.tryLock(0): return False
+        QLocalServer.removeServer(self.name)
+        self.server = QLocalServer(self); self.server.setSocketOptions(QLocalServer.UserAccessOption)
+        self.server.newConnection.connect(self.accept); self.server.listen(self.name)
+        return True
+    def accept(self):
+        while (socket := self.server.nextPendingConnection()):
+            socket.readyRead.connect(lambda s=socket: self.read(s)); socket.disconnected.connect(socket.deleteLater)
+            self.read(socket)
+    def read(self, socket):
+        if not socket.canReadLine(): return
+        try:
+            data = json.loads(bytes(socket.readLine()).decode("utf-8"))
+            paths, enqueue = [p for p in data["paths"] if isinstance(p, str)], bool(data["enqueue"])
+        except (ValueError, KeyError, TypeError): return
+        socket.write(b"ok\n"); socket.flush()
+        self.received.emit(paths, enqueue)
+    def send(self, paths, enqueue):
+        """Hand over to the running player. False if it does not answer."""
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)     # let the running window come to the front
+        message = (json.dumps({"paths": paths, "enqueue": enqueue}) + "\n").encode("utf-8")
+        end = time.monotonic() + 30                           # it may still be starting up
+        while time.monotonic() < end:
+            socket = QLocalSocket(); socket.connectToServer(self.name)
+            if socket.waitForConnected(200):
+                socket.write(message); socket.flush()
+                while not socket.canReadLine() and time.monotonic() < end:
+                    if not socket.waitForReadyRead(500) and socket.state() != QLocalSocket.ConnectedState: break
+                return socket.canReadLine()
+            time.sleep(0.1)
+        return False
+    def close(self):
+        if self.server: self.server.close(); self.server = None; self.lock.unlock()
+
+def has_media(path):
+    if "://" in path: return True
+    if os.path.isdir(path): return any(ext(f) in MEDIA for _, _, files in os.walk(path) for f in files)
+    return os.path.isfile(path) and ext(path) not in SUBS
+
+class Player(QMainWindow):
+    floater = note = single = None
+    def __init__(self):
+        super().__init__()
+        self.incoming, self.incoming_play, self.last_play = [], False, -10.0
+        self.gather = QTimer(self, singleShot=True, interval=400); self.gather.timeout.connect(self.take_incoming)
         self.setWindowTitle("Wall5Treet Player"); self.resize(1150, 720); self.setMinimumSize(900, 520); self.setAcceptDrops(True)
         self.store = QSettings("Wall5Treet", "Player")
         self.files, self.index, self.a, self.b = [], -1, None, None
@@ -394,11 +477,12 @@ class Player(QMainWindow):
 
     # preferences and effects
     DEFAULTS = {"resume": "ask", "skip": 10, "auto_subs": True, "remember_volume": True, "pause_minimised": False,
-                "sub_size": 24, "sub_colour": "#ffffff", "hide_after": 3, "hardware": True}
+                "sub_size": 24, "sub_colour": "#ffffff", "hide_after": 3, "hardware": True, "explorer_menu": True}
     def pref(self, name):
         d = self.DEFAULTS[name]; return self.store.value(name, d, type=type(d))
     def apply_preferences(self):
         Icon.seconds = self.pref("skip"); self.back_btn.update(); self.fwd_btn.update(); self.rebuild.start()
+        explorer_menu(self.pref("explorer_menu"))
     def skip(self, direction): self.jump(direction * self.pref("skip") * 1000)
     def preferences(self):
         d = QDialog(self); d.setWindowTitle("Preferences"); d.setMinimumWidth(460); form = QFormLayout(d)
@@ -413,10 +497,11 @@ class Player(QMainWindow):
             "remember_volume": check("remember_volume", "Remember the volume"), "pause_minimised": check("pause_minimised", "Pause video when the window is minimised"),
             "auto_subs": check("auto_subs", "Load subtitle files with the same name"), "sub_size": spin("sub_size", 12, 60, " pt"),
             "sub_colour": combo("sub_colour", [("White", "#ffffff"), ("Yellow", "#ffe14d"), ("Green", "#7dffb0")]),
-            "hardware": check("hardware", "Use the graphics card to decode video (recommended)")}
+            "hardware": check("hardware", "Use the graphics card to decode video (recommended)"),
+            "explorer_menu": check("explorer_menu", "Show Play and Add to Playlist when right-clicking files and folders")}
         for label, name in [("When reopening a video", "resume"), ("Jump buttons move", "skip"), ("Full screen controls hide after", "hide_after"),
                             ("Sound", "remember_volume"), ("Window", "pause_minimised"), ("Subtitles", "auto_subs"), ("Subtitle size", "sub_size"),
-                            ("Subtitle colour", "sub_colour"), ("Performance", "hardware")]:
+                            ("Subtitle colour", "sub_colour"), ("Performance", "hardware"), ("Windows menu", "explorer_menu")]:
             form.addRow(label, fields[name])
         forget = QPushButton("Forget remembered positions"); form.addRow("Privacy", forget)
         def clear_positions():
@@ -537,6 +622,30 @@ class Player(QMainWindow):
         for p in paths:
             a = m.addAction(self.name_of(p).replace("&", "&&")); a.triggered.connect(lambda _=False, p=p: self.add([p]))
         m.addSeparator(); m.addAction("Clear this list", lambda: self.store.remove("recent"))
+
+    # files handed over by Explorer
+    def bring_forward(self):
+        if self.isMinimized(): self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show(); self.raise_(); self.activateWindow()
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(int(self.winId())))
+    def open_from_outside(self, paths, enqueue):
+        """Explorer starts the program once for each selected file, so they are gathered for a moment."""
+        if not enqueue: self.bring_forward()
+        if not paths: return
+        self.incoming += paths; self.incoming_play = self.incoming_play or not enqueue
+        self.gather.start()
+    def take_incoming(self):
+        paths, play = sorted(self.incoming, key=natural), self.incoming_play
+        self.incoming, self.incoming_play = [], False
+        if play and any(has_media(p) for p in paths):
+            # a new choice replaces the playlist, unless it is the rest of the same selection still arriving
+            if time.monotonic() - self.last_play > 2.5: self.save_position(); self.clear()
+            self.last_play = time.monotonic()
+        before = len(self.files)
+        self.add(paths, start=self.index < 0)
+        if not play and len(self.files) > before: self.say(f"Added {len(self.files) - before} to the playlist")
 
     def open_files(self):
         names, _ = QFileDialog.getOpenFileNames(self, "Open media", self.store.value("folder", ""), "Media files (" + " ".join("*." + e for e in sorted(MEDIA)) + ");;All files (*)")
@@ -771,6 +880,7 @@ class Player(QMainWindow):
         super().moveEvent(e); self.place_note()
         if getattr(self, "full", False): self.place_controls()
     def closeEvent(self, e):
+        if self.single: self.single.close()
         self.save_position(); self.poller.stop(); self.saver.stop(); self.rebuild.stop(); self.leave_full(); self.note.hide(); self.mp.stop(); super().closeEvent(e)
 
 def theme(app):
@@ -834,12 +944,19 @@ def selftest(app, window, report, video):
     QTimer.singleShot(11000, finish)
 
 def main():
+    if "--unregister" in sys.argv: return explorer_menu(False)     # used by the uninstaller
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Wall5Treet.Player")
     app = QApplication(sys.argv); app.setApplicationName("Wall5Treet Player"); theme(app)
     app.setWindowIcon(QIcon(str(HERE / "icon.ico")))
     testing = len(sys.argv) == 4 and sys.argv[1] == "--selftest"
+    paths = [a if "://" in a else os.path.abspath(a) for a in sys.argv[1:] if not a.startswith("--")]
+    enqueue = "--enqueue" in sys.argv
+    single = None if testing else SingleInstance()
+    if single and not single.first():
+        if single.send(paths, enqueue): sys.exit(0)
+        single = None      # the other copy is not answering: open here so the file is not lost
     try: w = Player()
     except Exception as e:
         if testing: Path(sys.argv[2]).write_text(json.dumps({"ok": False, "error": traceback.format_exc()}), encoding="utf-8")
@@ -848,8 +965,8 @@ def main():
     w.show()
     if testing: selftest(app, w, sys.argv[2], sys.argv[3])
     else:
-        files = [a for a in sys.argv[1:] if not a.startswith("--")]
-        if files: QTimer.singleShot(0, lambda: w.add(files))
+        if single: w.single = single; single.received.connect(w.open_from_outside)
+        if paths: QTimer.singleShot(0, lambda: w.open_from_outside(paths, enqueue))
     sys.exit(app.exec())
 
 if __name__ == "__main__":
