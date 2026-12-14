@@ -226,6 +226,8 @@ SectionEnd
 
 Section "Uninstall"
   SetShellVarContext all
+  nsExec::Exec '"$INSTDIR\${NAME}.exe" --unregister'   ; remove the right-click entries
+  Pop $0
   Delete "$DESKTOP\${NAME}.lnk"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   RMDir /r "$INSTDIR\runtime"

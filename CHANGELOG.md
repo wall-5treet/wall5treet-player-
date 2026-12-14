@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1
+- Right-click a video, song or folder in Windows to play it or add it to the playlist. You can turn this off in Preferences.
+- Only one player window: opening a file uses the window that is already open.
+
 ## 1.7
 - Installs in Program Files for every user of the PC. Windows asks for administrator permission.
 - Right-click the video to open the menu.
