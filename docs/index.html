@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wall5Treet Player — Lightweight Offline Media Player for Windows</title>
+  <meta name="description"
+    content="Free offline media player for Windows with graphics card decoding, 10-band equalizer, A-B loop and subtitle sync." />
+  <meta name="theme-color" content="#07110d" />
+  <meta property="og:title" content="Wall5Treet Player" />
+  <meta property="og:description" content="Free, open source, offline media player for Windows." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="https://wall-5treet.github.io/wall5treet-player-/screenshot.jpg" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='1' y='11' width='5' height='11' fill='%232fd38a'/%3E%3Crect x='8' y='5' width='5' height='17' fill='%23f2b83b'/%3E%3Cpath d='M15 2l8 10-8 10z' fill='%23f3efe2'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #07110d;
+      --panel: #0e1c16;
+      --line: #1f3a2e;
+      --gold: #f2b83b;
+      --green: #2fd38a;
+      --text: #f3efe2;
+      --dim: #7f9a8c;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.6;
+    }
+
+    a {
+      color: var(--green);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .wrap {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Header */
+    header {
+      border-bottom: 1px solid var(--line);
+      padding: 18px 0;
+      background: rgba(14, 28, 22, 0.7);
+      position: sticky;
+      top: 0;
+      backdrop-filter: blur(10px);
+      z-index: 10;
+    }
+
+    .nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 800;
+      font-size: 18px;
+      letter-spacing: 2px;
+    }
+
+    .brand span {
+      color: var(--gold);
+    }
+
+    .logo-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 3px;
+      height: 22px;
+    }
+
+    .logo-bars i:nth-child(1) {
+      width: 5px;
+      height: 11px;
+      background: var(--green);
+      border-radius: 1px;
+    }
+
+    .logo-bars i:nth-child(2) {
+      width: 5px;
+      height: 17px;
+      background: var(--gold);
+      border-radius: 1px;
+    }
+
+    .logo-bars i:nth-child(3) {
+      width: 0;
+      height: 0;
+      border-top: 10px solid transparent;
+      border-bottom: 10px solid transparent;
+      border-left: 11px solid var(--text);
+    }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 72px 0 48px;
+    }
+
+    .badge {
+      display: inline-block;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      color: var(--green);
+      font-size: 13px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      font-size: clamp(2.1rem, 4.5vw, 3.3rem);
+      line-height: 1.15;
+      margin-bottom: 18px;
+      font-weight: 800;
+    }
+
+    h1 span {
+      color: var(--gold);
+    }
+
+    .sub {
+      color: var(--dim);
+      font-size: 1.12rem;
+      max-width: 640px;
+      margin: 0 auto 32px;
+    }
+
+    /* Download Box */
+    .cta-group {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 28px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 16px;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+
+    .btn:hover {
+      transform: translateY(-2px);
+      text-decoration: none;
+      opacity: 0.95;
+    }
+
+    .btn-primary {
+      background: var(--green);
+      color: #05120c;
+    }
+
+    .btn-secondary {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--line);
+    }
+
+    .meta-note {
+      font-size: 13px;
+      color: var(--dim);
+      margin-bottom: 40px;
+    }
+
+    #dl-line { margin-bottom: 12px; }
+
+    .meta-note strong {
+      color: var(--text);
+    }
+
+    /* Screenshot Frame */
+    .shot {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 12px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      margin-bottom: 64px;
+    }
+
+    .shot img {
+      width: 100%;
+      border-radius: 10px;
+      display: block;
+    }
+
+    .shot-placeholder {
+      background: #040907;
+      border-radius: 10px;
+      padding: 80px 20px;
+      color: var(--dim);
+      font-size: 15px;
+    }
+
+    /* Stats Strip */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 64px;
+    }
+
+    .stat {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 22px;
+      text-align: center;
+    }
+
+    .stat b {
+      display: block;
+      font-size: 28px;
+      color: var(--gold);
+      margin-bottom: 4px;
+    }
+
+    .stat span {
+      color: var(--dim);
+      font-size: 14px;
+    }
+
+    /* Features Grid */
+    h2 {
+      font-size: 28px;
+      margin-bottom: 24px;
+      text-align: center;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 18px;
+      margin-bottom: 64px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 24px;
+    }
+
+    .card h3 {
+      color: var(--green);
+      font-size: 18px;
+      margin-bottom: 8px;
+    }
+
+    .card p {
+      color: var(--dim);
+      font-size: 15px;
+    }
+
+    /* SmartScreen / Trust Box */
+    .trust {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 24px 28px;
+      margin-bottom: 64px;
+    }
+
+    .trust h3 {
+      color: var(--gold);
+      margin-bottom: 8px;
+      font-size: 18px;
+    }
+
+    .trust p {
+      color: var(--dim);
+      font-size: 14px;
+      margin-bottom: 8px;
+    }
+
+    html { scroll-behavior: smooth; }
+    section[id] { scroll-margin-top: 80px; }
+    .navlinks { display: flex; gap: 18px; font-size: 15px; }
+    .steps { max-width: 720px; margin: 0 auto 64px; padding-left: 22px; }
+    .steps li { margin-bottom: 8px; }
+    .keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 28px; margin-bottom: 64px; }
+    .keys div { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding: 9px 0; font-size: 15px; }
+    .keys span { color: var(--dim); }
+    kbd { font: 600 13px "Segoe UI", system-ui, sans-serif; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; white-space: nowrap; }
+    @media (max-width: 520px) { .navlinks a:not(:last-child) { display: none; } }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 32px 0;
+      text-align: center;
+      color: var(--dim);
+      font-size: 14px;
+    }
+  </style>
+</head>
+
+<body>
+
+  <header>
+    <div class="wrap nav">
+      <div class="brand">
+        <div class="logo-bars"><i></i><i></i><i></i></div>
+        <div>WALL<span>5</span>TREET</div>
+      </div>
+      <div>
+        <nav class="navlinks">
+          <a href="#features">Features</a>
+          <a href="#install">Install</a>
+          <a href="#keys">Shortcuts</a>
+          <a href="https://github.com/wall-5treet/wall5treet-player-" target="_blank" rel="noopener">GitHub</a>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="badge">Free &bull; Open Source (GPL-3.0) &bull; 100% Offline</div>
+      <h1>Cinema Playback at your seat<span>.</span></h1>
+      <p class="sub">
+        Wall5Treet Player is a free media player , with hardware-accelerated decoding, a
+        10-band audio equalizer, A-B loop repeat, and zero ads.
+      </p>
+
+      <div class="cta-group">
+        <a id="dl-btn" class="btn btn-primary" href="https://github.com/wall-5treet/wall5treet-player-/releases/latest/download/Wall5Treet.Player.Setup.exe">
+          Download for Windows (64-bit)
+        </a>
+        <!-- When the Microsoft Store version is approved, add a button for it here -->
+        <a class="btn btn-secondary" href="https://github.com/wall-5treet/wall5treet-player-/releases" target="_blank" rel="noopener">
+          All Releases
+        </a>
+      </div>
+
+      <p class="meta-note" id="dl-line">
+        <span id="dl-info">Windows 10 / 11 (64-bit)</span> &bull;
+        <a href="https://github.com/wall-5treet/wall5treet-player-/blob/main/CHANGELOG.md" target="_blank" rel="noopener">What's new</a>
+      </p>
+
+      <!-- Shown only while the download is the exact file that was scanned -->
+      <p class="meta-note" id="scan" hidden>
+        <a href="https://www.virustotal.com/gui/file/e760cc73d20fecea58f3482e1429d3be35f3a8b6f822e8745dd851938c0bfaad" target="_blank" rel="noopener">VirusTotal scan of this installer</a>:
+        63 of 64 scanners found nothing. One (Trapmine) flagged it on a machine-learning score.
+      </p>
+
+      <div class="shot">
+        <img src="screenshot.jpg" alt="Wall5Treet Player playing a video, with its seek chart and controls" />
+      </div>
+    </section>
+
+    <section class="stats">
+      <div class="stat"><b>200%</b><span>Maximum Volume</span></div>
+      <div class="stat"><b>0.4%</b><span>CPU Usage Windows PC</span></div>
+      <div class="stat"><b>0</b><span>Ads or Tracking</span></div>
+      <div class="stat"><b>10-Band</b><span>Live Equalizer &amp; Night Mode</span></div>
+    </section>
+
+    <section id="features">
+      <h2>Built for Smooth Everyday Watching</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>GPU Hardware Acceleration</h3>
+          <p>Hands video decoding to your graphics card where it can handle the format, which eases the load on your
+            processor.</p>
+        </div>
+        <div class="card">
+          <h3>10-Band EQ &amp; Night Mode</h3>
+          <p>Boost movie dialogue, level out loud explosions at night, or pick from 8 built-in audio presets in real
+            time.</p>
+        </div>
+        <div class="card">
+          <h3>A-B Section Repeat</h3>
+          <p>Press <strong>A</strong> to mark a start point and <strong>A</strong> again to loop any scene—ideal for
+            tutorials, music, or language learning.</p>
+        </div>
+        <div class="card">
+          <h3>Smart Subtitles &amp; Sync</h3>
+          <p>Auto-loads matching subtitle files (<code>.srt</code>, <code>.vtt</code>, <code>.ass</code> and more), switches embedded tracks, and nudges
+            timing with <strong>G</strong> and <strong>H</strong>.</p>
+        </div>
+        <div class="card">
+          <h3>Resume Where You Left Off</h3>
+          <p>Remembers your exact timestamp on every movie and offers a clean one-click Continue prompt when you reopen
+            it.</p>
+        </div>
+        <div class="card">
+          <h3>Video Adjustments &amp; Snapshots</h3>
+          <p>Fine-tune brightness, contrast, saturation, hue, gamma, zoom, or rotation, and grab instant PNG snapshots
+            with <strong>Shift+S</strong>.</p>
+        </div>
+        <div class="card">
+          <h3>Plays Your Files</h3>
+          <p>MP4, MKV, AVI, MOV, MP3, FLAC and many more, with no extra codec packs to install.</p>
+        </div>
+        <div class="card">
+          <h3>Floating Full-Screen Controls</h3>
+          <p>Controls float over the video when you move the mouse and get out of the way when you stop.</p>
+        </div>
+        <div class="card">
+          <h3>Updates Inside the Player</h3>
+          <p>Tells you when a new version is out, downloads it, and installs it when you choose.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <h2>Install in Four Steps</h2>
+      <ol class="steps">
+        <li>Press <strong>Download for Windows</strong> above.</li>
+        <li>Open the downloaded <strong>Setup</strong> file.</li>
+        <li>If Windows shows a warning, read the note below.</li>
+        <li>Follow the installer, then open <strong>Wall5Treet Player</strong>. Drop a movie or song onto it to start.</li>
+      </ol>
+    </section>
+
+    <section id="keys">
+      <h2>Keyboard Shortcuts</h2>
+      <div class="keys">
+        <div><span>Play / pause</span><kbd>Space</kbd></div>
+        <div><span>Jump back / forward</span><kbd>← →</kbd></div>
+        <div><span>Volume up / down</span><kbd>↑ ↓</kbd></div>
+        <div><span>Mute</span><kbd>M</kbd></div>
+        <div><span>Full screen</span><kbd>F</kbd></div>
+        <div><span>Leave full screen</span><kbd>Esc</kbd></div>
+        <div><span>Next / previous</span><kbd>N / P</kbd></div>
+        <div><span>Slower / faster</span><kbd>[ ]</kbd></div>
+        <div><span>Stop</span><kbd>S</kbd></div>
+        <div><span>Repeat</span><kbd>L</kbd></div>
+        <div><span>Shuffle</span><kbd>R</kbd></div>
+        <div><span>Repeat a section</span><kbd>A</kbd></div>
+        <div><span>Continue where you stopped</span><kbd>C</kbd></div>
+        <div><span>Subtitles earlier / later</span><kbd>G / H</kbd></div>
+        <div><span>Snapshot</span><kbd>Shift+S</kbd></div>
+        <div><span>Effects</span><kbd>Ctrl+E</kbd></div>
+        <div><span>Open files</span><kbd>Ctrl+O</kbd></div>
+        <div><span>Preferences</span><kbd>Ctrl+P</kbd></div>
+      </div>
+    </section>
+
+    <section class="trust">
+      <h3>Your Privacy</h3>
+      <p>Wall5Treet Player has no ads, accounts or tracking. Your files and viewing history stay on your computer. On its
+        own, it connects only to GitHub to check for updates.</p>
+    </section>
+
+    <section class="trust">
+      <h3>First-Time Windows SmartScreen Note</h3>
+      <p>
+        Because Wall5Treet Player is a new independent release without a paid commercial code-signing certificate yet,
+        Windows SmartScreen may show a blue <em>"Windows protected your PC"</em> prompt on first run.
+      </p>
+      <p>
+        If you downloaded it from this page, click <strong>More info &rarr; Run anyway</strong> to install. You can compare
+        the file with the SHA-256 checksum on the <a href="https://github.com/wall-5treet/wall5treet-player-/releases" target="_blank" rel="noopener">Releases page</a>, or
+        inspect the <a href="https://github.com/wall-5treet/wall5treet-player-" target="_blank" rel="noopener">full source code</a>.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      &copy; 2026 Wall5Treet Corporations &bull; Built by Kayiira Tonny &bull; Licensed under GNU GPL-3.0<br />
+      Built with VLC (VideoLAN), Qt and Python. Not affiliated with VideoLAN.<br />
+      <a href="https://github.com/wall-5treet/wall5treet-player-/issues" target="_blank" rel="noopener">Report a problem</a>
+    </div>
+  </footer>
+
+  <script>
+    // Show the newest version and size. The button already works if this fails.
+    fetch("https://api.github.com/repos/wall-5treet/wall5treet-player-/releases/latest")
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(data => {
+        const exe = (data.assets || []).find(a => a.name.endsWith("Setup.exe"));
+        if (!exe) return;
+        document.getElementById("dl-btn").href = exe.browser_download_url;
+        document.getElementById("scan").hidden = exe.digest !== "sha256:e760cc73d20fecea58f3482e1429d3be35f3a8b6f822e8745dd851938c0bfaad";
+        document.getElementById("dl-info").textContent =
+          `Version ${data.tag_name.replace(/^v/, "")} • Windows 10 / 11 (64-bit) • ${Math.round(exe.size / 1048576)} MB installer`;
+      })
+      .catch(() => { });
+  </script>
+</body>
+
+</html>
