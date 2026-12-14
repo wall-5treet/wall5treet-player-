@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 import effects
 from effects import vlc
 
-VERSION = "1.6"   # set by build.sh
+VERSION = "1.6.1"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -517,7 +517,8 @@ class Player(QMainWindow):
         mp, o = self.mp, vlc.VideoMarqueeOption
         mp.video_set_marquee_int(o.Enable, 1); mp.video_set_marquee_int(o.Timeout, ms); mp.video_set_marquee_int(o.Position, 5)
         mp.video_set_marquee_int(o.X, 12); mp.video_set_marquee_int(o.Y, 10); mp.video_set_marquee_int(o.Color, int(GOLD[1:], 16))
-        mp.video_set_marquee_string(o.Text, text.replace("$", "$$"))
+        # VLC reads "%" as a date code and "$" as a variable. A lone "%" closes the whole program on Windows, so both are doubled.
+        mp.video_set_marquee_string(o.Text, text.replace("%", "%%").replace("$", "$$"))
     def position(self): return max(0, self.mp.get_time())
     def go(self, t):
         t = max(0, int(t))
@@ -752,8 +753,23 @@ def selftest(app, window, report, video):
             result.update(ok=False, error=traceback.format_exc())
         Path(report).write_text(json.dumps(result, indent=2), encoding="utf-8")
         window.close(); app.exit(0 if result["ok"] else 1)
+    def step(name, action):
+        def run():
+            # written before each step, so that if the player closes, the report names the step that did it
+            Path(report).write_text(json.dumps({"ok": False, "stopped_during": name}), encoding="utf-8")
+            action()
+        return run
+    def messages():
+        for text in ("100% $5 %n %", "50% off.mp4"): window.say(text)
+    def equalizer(): window.fx.audio["eq"] = [6] * 10; window.effects_changed()
     QTimer.singleShot(0, lambda: window.add([video]))
-    QTimer.singleShot(8000, finish)
+    for ms, name, action in [(2000, "volume up", lambda: window.set_volume(130)), (2500, "volume to maximum", lambda: window.set_volume(200)),
+            (3000, "volume down", lambda: window.set_volume(40)), (3500, "messages", messages), (4000, "mute", window.mute),
+            (4300, "unmute", window.mute), (4600, "equalizer", equalizer), (5000, "full screen", window.toggle_full),
+            (6000, "volume in full screen", lambda: window.set_volume(110)), (6500, "leave full screen", window.leave_full),
+            (7000, "pause", window.toggle), (7500, "play", window.toggle), (8000, "faster", lambda: window.change_speed(1))]:
+        QTimer.singleShot(ms, step(name, action))
+    QTimer.singleShot(11000, finish)
 
 def main():
     if sys.platform == "win32":
