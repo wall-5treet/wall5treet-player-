@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 import effects
 from effects import vlc
 
-VERSION = "1.6.2"   # set by build.sh
+VERSION = "1.7"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -216,7 +216,7 @@ class Note(QWidget):
             g.fillRect(QRectF(18 + i * 7, h - 10 - bar, 5, bar), QColor(on if step - 5 <= self.level else LINE))
 
 class Screen(QWidget):
-    clicked, doubled, wheeled, moved, resized = Signal(), Signal(), Signal(int), Signal(), Signal()
+    clicked, doubled, wheeled, moved, resized, menu = Signal(), Signal(), Signal(int), Signal(), Signal(), Signal()
     def __init__(self):
         super().__init__(); self.setMouseTracking(True)
         self.stack = QStackedLayout(self); self.stack.setContentsMargins(0, 0, 0, 0)
@@ -231,6 +231,7 @@ class Screen(QWidget):
         self.skip = False
     def mouseDoubleClickEvent(self, e): self.single.stop(); self.skip = True; self.doubled.emit()
     def mouseMoveEvent(self, e): self.moved.emit()
+    def contextMenuEvent(self, e): self.single.stop(); self.menu.emit()
     def wheelEvent(self, e): self.wheeled.emit(5 if e.angleDelta().y() > 0 else -5)
 
 class Player(QMainWindow):
@@ -254,6 +255,7 @@ class Player(QMainWindow):
         self.build_engine()
         self.screen.resized.connect(self.fit_picture)
         self.screen.clicked.connect(self.toggle); self.screen.doubled.connect(self.toggle_full)
+        self.screen.menu.connect(lambda: self.main_menu.popup(QCursor.pos()))
         self.screen.wheeled.connect(lambda d: self.set_volume(self.vol.value() + d)); self.screen.moved.connect(self.wake)
         self.idle = QTimer(self, singleShot=True, interval=2500); self.idle.timeout.connect(self.hide_controls)
         self.saver = QTimer(self, interval=5000); self.saver.timeout.connect(self.save_position); self.saver.start()
@@ -334,10 +336,12 @@ class Player(QMainWindow):
         menu.addAction(a); return a
 
     def build_menus(self):
-        main = QMenu(self); self.menu_btn.setMenu(main)
+        main = self.main_menu = QMenu(self); self.menu_btn.setMenu(main)
         m = main.addMenu("&Media")
         self.act(m, "Open files...", self.open_files, "Ctrl+O"); self.act(m, "Open folder...", self.open_folder, "Ctrl+F")
-        self.act(m, "Open network stream...", self.open_url, "Ctrl+N"); self.act(m, "Quit", self.close, "Ctrl+Q")
+        self.act(m, "Open network stream...", self.open_url, "Ctrl+N")
+        self.recent_menu = m.addMenu("Open recent"); self.recent_menu.aboutToShow.connect(self.fill_recent)
+        self.act(m, "Quit", self.close, "Ctrl+Q")
         m = main.addMenu("&Playback")
         for text, slot, key in [("Play / pause", self.toggle, ["Space", "K"]), ("Stop", self.stop, "S"), ("Next", lambda: self.step(1), "N"),
                 ("Previous", lambda: self.step(-1), "P"), ("Jump back", lambda: self.skip(-1), "Left"),
@@ -345,7 +349,7 @@ class Player(QMainWindow):
                 ("Faster", lambda: self.change_speed(1), "]"), ("Repeat", self.cycle_loop, "L"), ("Shuffle", self.toggle_shuffle, "R"),
                 ("Repeat a section (A-B)", self.ab, "A")]: self.act(m, text, slot, key)
         m = main.addMenu("&Audio")
-        self.audio_menu = m.addMenu("Audio track")
+        self.audio_menu = m.addMenu("Audio track"); self.act(m, "Next audio track", self.next_audio, "B")
         self.act(m, "Volume up", lambda: self.set_volume(self.vol.value() + 5), "Up")
         self.act(m, "Volume down", lambda: self.set_volume(self.vol.value() - 5), "Down"); self.act(m, "Mute", self.mute, "M")
         m = main.addMenu("&Video")
@@ -357,6 +361,7 @@ class Player(QMainWindow):
         self.act(m, "Take snapshot", self.snapshot, "Shift+S")
         m = main.addMenu("&Subtitles")
         self.act(m, "Add subtitle file...", self.open_sub); self.track_menu = m.addMenu("Track inside the file")
+        self.act(m, "Next subtitle", self.next_subtitle, "V")
         self.act(m, "Earlier", lambda: self.delay(-500), "G"); self.act(m, "Later", lambda: self.delay(500), "H")
         self.act(m, "Bigger text", lambda: self.sub_size(2), "Ctrl+Up"); self.act(m, "Smaller text", lambda: self.sub_size(-2), "Ctrl+Down")
         self.queue_menu = main.addMenu("Queue"); self.queue_menu.aboutToShow.connect(self.fill_queue)
@@ -519,6 +524,20 @@ class Player(QMainWindow):
         if found and start: self.play(first)
         if subs: self.load_sub(subs[0])
 
+    # recent files
+    def recent(self):
+        try: return [p for p in json.loads(self.store.value("recent", "[]")) if isinstance(p, str)]
+        except (ValueError, TypeError): return []
+    def remember(self, path):
+        self.store.setValue("recent", json.dumps(([path] + [p for p in self.recent() if p != path])[:10]))
+    def fill_recent(self):
+        m = self.recent_menu; m.clear()
+        paths = [p for p in self.recent() if "://" in p or os.path.isfile(p)]
+        if not paths: m.addAction("Nothing yet").setEnabled(False); return
+        for p in paths:
+            a = m.addAction(self.name_of(p).replace("&", "&&")); a.triggered.connect(lambda _=False, p=p: self.add([p]))
+        m.addSeparator(); m.addAction("Clear this list", lambda: self.store.remove("recent"))
+
     def open_files(self):
         names, _ = QFileDialog.getOpenFileNames(self, "Open media", self.store.value("folder", ""), "Media files (" + " ".join("*." + e for e in sorted(MEDIA)) + ");;All files (*)")
         if names: self.store.setValue("folder", os.path.dirname(names[0])); self.add(sorted(names, key=natural))
@@ -566,6 +585,7 @@ class Player(QMainWindow):
         self.save_position(); self.hide_offer(); self.index = i; p = self.files[i]
         self.a, self.b, self.sub_delay, self.sub_file, self.length = None, None, 0, "", 0; self.ab_btn.setText("A-B")
         self.pending_resume = int(self.store.value(self.key(p), 0))
+        self.remember(p)
         name = self.name_of(p); self.seek.reseed(name); self.seek.setRange(0, 0); self.total.setText("00:00"); self.title.setText(name)
         self.setWindowTitle(name + " - Wall5Treet Player"); self.start(p); self.say(name, 2500)
     def toggle(self):
@@ -671,6 +691,18 @@ class Player(QMainWindow):
                 text = label.decode("utf-8", "replace") if isinstance(label, bytes) else str(label)
                 a = menu.addAction(text.replace("&", "&&")); a.setCheckable(True); a.setChecked(number_ == active)
                 a.triggered.connect(lambda _=False, n=number_, choose=choose: (choose(n), QTimer.singleShot(200, self.fill_tracks)))
+    def next_track(self, what, tracks, current, choose):
+        """Move to the following track, as V and B do in VLC."""
+        tracks = [(n, t.decode("utf-8", "replace") if isinstance(t, bytes) else str(t)) for n, t in tracks or []]
+        if not tracks: return self.say(f"No {what.lower()} in this file")
+        at = next((i for i, (n, _) in enumerate(tracks) if n == current), -1)
+        number_, label = tracks[(at + 1) % len(tracks)]
+        choose(number_); self.say(f"{what}: {label}"); QTimer.singleShot(200, self.fill_tracks)
+    def next_audio(self):
+        tracks = [t for t in self.mp.audio_get_track_description() or [] if t[0] >= 0]   # not "Disable"
+        self.next_track("Audio", tracks, self.mp.audio_get_track(), self.mp.audio_set_track)
+    def next_subtitle(self):
+        self.next_track("Subtitles", self.mp.video_get_spu_description(), self.mp.video_get_spu(), self.mp.video_set_spu)
     def delay(self, d):
         self.sub_delay += d; self.mp.video_set_spu_delay(self.sub_delay * 1000); self.say(f"Subtitle delay {self.sub_delay/1000:+.1f}s")
     def sub_size(self, d):
@@ -794,7 +826,10 @@ def selftest(app, window, report, video):
             (3000, "volume down", lambda: window.set_volume(40)), (3500, "messages", messages), (4000, "mute", window.mute),
             (4300, "unmute", window.mute), (4600, "equalizer", equalizer), (5000, "full screen", window.toggle_full),
             (6000, "volume in full screen", lambda: window.set_volume(110)), (6500, "leave full screen", window.leave_full),
-            (7000, "pause", window.toggle), (7500, "play", window.toggle), (8000, "faster", lambda: window.change_speed(1))]:
+            (7000, "pause", window.toggle), (7500, "play", window.toggle), (8000, "faster", lambda: window.change_speed(1)),
+            (8300, "next audio track", window.next_audio), (8600, "next subtitle", window.next_subtitle),
+            (9000, "right-click menu", lambda: window.screen.menu.emit()), (9400, "close menu", window.main_menu.hide),
+            (9700, "recent files", window.fill_recent)]:
         QTimer.singleShot(ms, step(name, action))
     QTimer.singleShot(11000, finish)
 
