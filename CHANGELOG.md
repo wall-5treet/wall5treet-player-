@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.1
+- Fixed the player closing when the volume was changed.
+
 ## 1.6
 - New playback engine: VLC (libVLC), which uses the graphics card to decode video where it can.
 - Video is drawn directly by VLC, to reduce stutter and processor load.
