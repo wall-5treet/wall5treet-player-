@@ -25,7 +25,7 @@ from PySide6.QtGui import QOpenGLContext
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 import effects
 
-VERSION = "1.4"   # set by build.sh
+VERSION = "1.5"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -264,7 +264,7 @@ class Player(QMainWindow):
         self.offer_time, self.effects_window = 0, None
         self.media = QMediaPlayer(self); self.audio = QAudioOutput(self); self.media.setAudioOutput(self.audio)
         self.screen = Screen()
-        self.hardware = "--software" not in sys.argv and self.store.value("hw_decode", True, type=bool)
+        self.hardware = "--software" not in sys.argv and self.store.value("graphics_card", False, type=bool)
         if not (self.hardware and self.screen.use_graphics_card()): pass   # plain drawing still works
         else: self.screen.setRenderHint(QPainter.SmoothPixmapTransform)
         self.watch = QTimer(self, singleShot=True, interval=3500); self.watch.timeout.connect(self.check_picture)
@@ -391,7 +391,7 @@ class Player(QMainWindow):
 
     # preferences and effects
     DEFAULTS = {"resume": "ask", "skip": 10, "auto_subs": True, "remember_volume": True, "pause_minimised": False,
-                "sub_size": 24, "sub_colour": "#ffffff", "hide_after": 3, "hw_decode": True}
+                "sub_size": 24, "sub_colour": "#ffffff", "hide_after": 3, "graphics_card": False}
     def pref(self, name):
         d = self.DEFAULTS[name]; return self.store.value(name, d, type=type(d))
     def apply_preferences(self):
@@ -412,10 +412,10 @@ class Player(QMainWindow):
             "remember_volume": check("remember_volume", "Remember the volume"), "pause_minimised": check("pause_minimised", "Pause video when the window is minimised"),
             "auto_subs": check("auto_subs", "Load subtitle files with the same name"), "sub_size": spin("sub_size", 12, 60, " pt"),
             "sub_colour": combo("sub_colour", [("White", "#ffffff"), ("Yellow", "#ffe14d"), ("Green", "#7dffb0")]),
-            "hw_decode": check("hw_decode", "Use the graphics card (recommended, after restart)")}
+            "graphics_card": check("graphics_card", "Use the graphics card (experimental, after restart)")}
         for label, name in [("When reopening a video", "resume"), ("Jump buttons move", "skip"), ("Full screen controls hide after", "hide_after"),
                             ("Sound", "remember_volume"), ("Window", "pause_minimised"), ("Subtitles", "auto_subs"), ("Subtitle size", "sub_size"),
-                            ("Subtitle colour", "sub_colour"), ("Performance", "hw_decode")]:
+                            ("Subtitle colour", "sub_colour"), ("Performance", "graphics_card")]:
             form.addRow(label, fields[name])
         forget = QPushButton("Forget remembered positions"); form.addRow("Privacy", forget)
         def clear_positions():
@@ -725,8 +725,8 @@ def main():
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Wall5Treet.Player")
-    # The graphics card does the decoding unless switched off, or unless it could not show a file.
-    if "--software" in sys.argv or not QSettings("Wall5Treet", "Player").value("hw_decode", True, type=bool):
+    # Graphics card decoding is opt-in: with this picture widget it stutters or freezes on some computers.
+    if "--software" in sys.argv or not QSettings("Wall5Treet", "Player").value("graphics_card", False, type=bool):
         os.environ["QT_FFMPEG_DECODING_HW_DEVICE_TYPES"] = "none"
     app = QApplication(sys.argv); app.setApplicationName("Wall5Treet Player"); theme(app)
     app.setWindowIcon(QIcon(str(HERE / "icon.ico")))
