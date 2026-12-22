@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.2
+- New liquid glass look: frosted, see-through controls, buttons, menus and messages with soft light edges.
+
 ## 1.7.1
 - Right-click a video, song or folder in Windows to play it or add it to the playlist. You can turn this off in Preferences.
 - Only one player window: opening a file uses the window that is already open.
