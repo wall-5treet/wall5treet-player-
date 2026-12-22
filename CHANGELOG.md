@@ -1,7 +1,7 @@
 # Changelog
 
 ## 1.7.2
-- New liquid glass look: frosted, see-through controls, buttons, menus and messages with soft light edges.
+- New liquid glass look: the controls float over the video in a rounded frosted-glass bar (blurred on Windows 10 and 11) and hide while the video plays. Buttons, menus and messages are glass too.
 
 ## 1.7.1
 - Right-click a video, song or folder in Windows to play it or add it to the playlist. You can turn this off in Preferences.
