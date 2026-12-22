@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.1
+- The play line and volume are clean thin lines instead of bars.
+- The glass control bar now shows a soft blurred reflection of the video behind it.
+
 ## 1.8
 - New liquid glass look: the controls float over the video in a rounded frosted-glass bar (blurred on Windows 10 and 11) and hide while the video plays. Buttons, menus and messages are glass too.
 
