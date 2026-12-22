@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE))
 
 from PySide6.QtCore import Qt, QEvent, QUrl, QTimer, QSettings, QRectF, QPoint, QPointF, QObject, Signal, QLockFile
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPolygonF, QDesktopServices, QCursor, QLinearGradient, QPainterPath
+from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPolygonF, QDesktopServices, QCursor, QLinearGradient, QPainterPath, QBitmap
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedLayout, QPushButton, QLabel,
     QComboBox, QFileDialog, QInputDialog, QMenu, QMessageBox, QSizePolicy, QToolTip,
     QDialog, QFormLayout, QCheckBox, QSpinBox, QTextBrowser, QDialogButtonBox)
@@ -55,6 +55,22 @@ def glass(g, rect, radius, tint=(255, 255, 255), alpha=26, edge=70):
     rim.setColorAt(0, QColor(255, 255, 255, edge + 60)); rim.setColorAt(1, QColor(255, 255, 255, edge // 2))
     g.setPen(QPen(rim, 1.0)); g.setBrush(Qt.NoBrush)
     g.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius); g.restore()
+
+def blur_behind(widget):
+    """Windows 10 and 11: blur whatever is behind this window (the video), like frosted glass. True if Windows accepted it."""
+    if sys.platform != "win32": return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        class Accent(ctypes.Structure): _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int), ("tint", ctypes.c_uint), ("anim", ctypes.c_int)]
+        class Data(ctypes.Structure): _fields_ = [("attribute", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
+        accent = Accent(4, 2, 0x66140F0A, 0)       # acrylic blur; tint is AABBGGRR
+        data = Data(19, ctypes.cast(ctypes.pointer(accent), ctypes.c_void_p), ctypes.sizeof(accent))
+        call = ctypes.windll.user32.SetWindowCompositionAttribute
+        call.argtypes = [wintypes.HWND, ctypes.POINTER(Data)]
+        return bool(call(int(widget.winId()), ctypes.byref(data)))
+    except Exception:
+        return False
 
 class GlassMenus(QObject):
     """Menus get rounded, see-through corners (set before the menu is first shown)."""
@@ -355,7 +371,7 @@ class Player(QMainWindow):
         self.release, self.installer, self.downloading = None, "", False
         self.updates = Updates(self); self.updates.result.connect(self.on_update)
         self.updates.progress.connect(self.on_download); self.updates.finished.connect(self.on_downloaded)
-        self.build_ui(); self.build_menus(); self.build_offer()
+        self.build_ui(); self.build_menus(); self.build_offer(); self.float_bar(True)
         self.build_engine()
         self.screen.resized.connect(self.fit_picture)
         self.screen.clicked.connect(self.toggle); self.screen.doubled.connect(self.toggle_full)
@@ -555,11 +571,26 @@ class Player(QMainWindow):
 
     # full screen controls: a small window floating over the video, as VLC does it
     def place_controls(self):
-        if not self.full: return
+        if not self.floater: return
         area = self.screen.rect(); origin = self.screen.mapToGlobal(area.topLeft())
         w = min(area.width() - 40, 1040); self.bar.layout().activate(); h = self.bar.sizeHint().height()
         self.floater.setGeometry(origin.x() + (area.width() - w) // 2, origin.y() + area.height() - h - 24, w, h)
+        if self.floater.size() != getattr(self, "mask_size", None):      # round the window itself, so the blur has the same shape
+            self.mask_size = self.floater.size(); mask = QBitmap(w, h); mask.fill(Qt.color0)
+            g = QPainter(mask); g.setRenderHint(QPainter.Antialiasing); g.setBrush(Qt.color1); g.setPen(Qt.NoPen); g.drawRoundedRect(0, 0, w, h, 26, 26); g.end()
+            self.floater.setMask(mask)
+    def show_controls(self):
+        """The controls float over the picture in a window of frosted glass."""
+        self.idle.setInterval(self.pref("hide_after") * 1000); self.place_controls(); self.floater.show()
+        if not getattr(self, "blurred", False):
+            self.blurred = blur_behind(self.floater); self.bar.setProperty("blur", self.blurred)
+            self.bar.style().unpolish(self.bar); self.bar.style().polish(self.bar)
+        self.idle.start()
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.floater and not self.full: QTimer.singleShot(0, self.show_controls)
     def float_bar(self, on):
+        if on and self.floater: return
         if on:
             self.floater = QWidget(self, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
             self.floater.setAttribute(Qt.WA_ShowWithoutActivating); self.floater.setAttribute(Qt.WA_TranslucentBackground)
@@ -743,9 +774,11 @@ class Player(QMainWindow):
             self.say(f"{clock(t)} / {clock(self.length)}")
     def poll(self):
         """Read VLC's state a few times a second (simpler and safer than callbacks from its threads)."""
-        if self.full:
+        if self.floater:
             at = QCursor.pos()
-            if at != self.cursor_at: self.cursor_at = at; self.wake()
+            if at != self.cursor_at:
+                self.cursor_at = at
+                if self.full or self.screen.rect().contains(self.screen.mapFromGlobal(at)): self.wake()
         state = self.mp.get_state(); playing = state == vlc.State.Playing
         if playing != self.was_playing:
             self.was_playing = playing; self.play_btn.set_kind("pause" if playing else "play")
@@ -874,21 +907,23 @@ class Player(QMainWindow):
     def toggle_full(self):
         if self.full: return self.leave_full()
         self.full, self.was_max = True, self.isMaximized()
-        self.head.hide(); self.float_bar(True); self.showFullScreen(); self.idle.setInterval(self.pref("hide_after") * 1000)
+        self.head.hide(); self.showFullScreen(); self.idle.setInterval(self.pref("hide_after") * 1000)
         self.cursor_at = QCursor.pos(); self.floater.show(); self.idle.start()
         for delay in (0, 300): QTimer.singleShot(delay, self.fit_picture)
     def leave_full(self):
         if not self.full: return
-        self.full = False; self.idle.stop(); self.head.show(); self.float_bar(False)
+        self.full = False; self.head.show(); self.idle.start()
         self.screen.surface.unsetCursor(); self.screen.art.unsetCursor(); self.showMaximized() if self.was_max else self.showNormal()
     def wake(self):
-        if self.full:
+        if self.floater:
             if self.floater.isHidden(): self.floater.show(); self.place_controls()
             self.screen.surface.unsetCursor(); self.screen.art.unsetCursor(); self.idle.start()
     def hide_controls(self):
-        if not self.full: return
+        if not self.floater: return
         if self.floater.geometry().contains(QCursor.pos()) or QApplication.activePopupWidget() or self.offer_time: return self.idle.start()
-        self.floater.hide(); self.screen.surface.setCursor(Qt.BlankCursor); self.screen.art.setCursor(Qt.BlankCursor)
+        if not self.full and self.mp.get_state() != vlc.State.Playing: return      # in a window, paused video keeps its controls
+        self.floater.hide()
+        if self.full: self.screen.surface.setCursor(Qt.BlankCursor); self.screen.art.setCursor(Qt.BlankCursor)
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls(): e.acceptProposedAction()
     def dropEvent(self, e): self.add([u.toLocalFile() or u.toString() for u in e.mimeData().urls()])
@@ -899,7 +934,7 @@ class Player(QMainWindow):
                 and self.mp.get_state() == vlc.State.Playing and self.mp.has_vout()): self.mp.set_pause(1)
     def moveEvent(self, e):
         super().moveEvent(e); self.place_note()
-        if getattr(self, "full", False): self.place_controls()
+        self.place_controls()
     def closeEvent(self, e):
         if self.single: self.single.close()
         self.save_position(); self.poller.stop(); self.saver.stop(); self.rebuild.stop(); self.leave_full(); self.note.hide(); self.mp.stop(); super().closeEvent(e)
@@ -917,8 +952,9 @@ def theme(app):
                  border-bottom: 1px solid rgba(255,255,255,48); }}
         #bar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,34), stop:1 rgba(255,255,255,10));
                 border-top: 1px solid rgba(255,255,255,56); }}
-        #bar[floating="true"] {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,62), stop:0.5 rgba(16,34,27,150), stop:1 rgba(255,255,255,26));
-                border: 1px solid rgba(255,255,255,90); border-radius: 26px; }}
+        #bar[floating="true"] {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,70), stop:0.5 rgba(12,28,21,125), stop:1 rgba(255,255,255,34));
+                border: 1px solid rgba(255,255,255,100); border-radius: 26px; }}
+        #bar[floating="true"][blur="true"] {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,60), stop:0.5 rgba(12,28,21,40), stop:1 rgba(255,255,255,28)); }}
         QTabWidget::pane {{ border: 1px solid {LINE}; }}
         QTabBar::tab {{ padding: 6px 16px; }}
         QTabBar::tab:selected {{ color: {GOLD}; border-bottom: 2px solid {GOLD}; }}
