@@ -396,7 +396,8 @@ class Player(QMainWindow):
     def engine_options(self):
         out = ["--avcodec-hw=" + ("any" if self.pref("hardware") else "none"),
                f"--sub-text-scale={max(10, min(500, self.pref('sub_size') * 100 // 24))}",
-               f"--freetype-color={int(self.pref('sub_colour')[1:], 16)}", "--freetype-font=Segoe UI"]   # subtitles match the player
+               f"--freetype-color={int(self.pref('sub_colour')[1:], 16)}", "--freetype-font=Segoe UI",
+               "--no-osd", "--no-snapshot-preview"]   # subtitles match the player; no VLC pop-ups (the glass takes small snapshots)
         if not self.pref("auto_subs"): out.append("--no-sub-autodetect-file")
         return out + self.fx.options(self.angle)
     def build_engine(self):
