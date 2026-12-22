@@ -12,16 +12,16 @@ if sys.platform == "win32" and RUNTIME.is_dir():
     os.environ["QT_PLUGIN_PATH"] = str(RUNTIME / "Library" / "lib" / "qt6" / "plugins")
 sys.path.insert(0, str(HERE))
 
-from PySide6.QtCore import Qt, QUrl, QTimer, QSettings, QRectF, QPoint, QPointF, QObject, Signal, QLockFile
+from PySide6.QtCore import Qt, QEvent, QUrl, QTimer, QSettings, QRectF, QPoint, QPointF, QObject, Signal, QLockFile
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPolygonF, QDesktopServices, QCursor
+from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPolygonF, QDesktopServices, QCursor, QLinearGradient, QPainterPath
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedLayout, QPushButton, QLabel,
     QComboBox, QFileDialog, QInputDialog, QMenu, QMessageBox, QSizePolicy, QToolTip,
     QDialog, QFormLayout, QCheckBox, QSpinBox, QTextBrowser, QDialogButtonBox)
 import effects
 from effects import vlc
 
-VERSION = "1.7.1"   # set by build.sh
+VERSION = "1.7.2"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -42,6 +42,27 @@ def logo(g, x, y, k):
     g.setBrush(QColor(GREEN)); g.drawRect(QRectF(x, y + 11 * k, 4 * k, 10 * k))
     g.setBrush(QColor(GOLD)); g.drawRect(QRectF(x + 6 * k, y + 6 * k, 4 * k, 15 * k))
     g.setBrush(QColor(INK)); g.drawPolygon(QPolygonF([QPointF(x + 12 * k, y + k), QPointF(x + 21 * k, y + 11 * k), QPointF(x + 12 * k, y + 21 * k)]))
+
+def glass(g, rect, radius, tint=(255, 255, 255), alpha=26, edge=70):
+    """Frosted glass: a tinted translucent fill, a bright top sheen and a thin light edge."""
+    path = QPainterPath(); path.addRoundedRect(rect, radius, radius)
+    g.save(); g.setRenderHint(QPainter.Antialiasing); g.setPen(Qt.NoPen)
+    g.setBrush(QColor(tint[0], tint[1], tint[2], alpha)); g.drawPath(path)
+    sheen = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    sheen.setColorAt(0, QColor(255, 255, 255, 70)); sheen.setColorAt(0.5, QColor(255, 255, 255, 8)); sheen.setColorAt(1, QColor(255, 255, 255, 22))
+    g.setBrush(sheen); g.drawPath(path)
+    rim = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    rim.setColorAt(0, QColor(255, 255, 255, edge + 60)); rim.setColorAt(1, QColor(255, 255, 255, edge // 2))
+    g.setPen(QPen(rim, 1.0)); g.setBrush(Qt.NoBrush)
+    g.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius); g.restore()
+
+class GlassMenus(QObject):
+    """Menus get rounded, see-through corners (set before the menu is first shown)."""
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Polish and isinstance(obj, QMenu) and obj.isWindow():
+            obj.setWindowFlag(Qt.FramelessWindowHint, True); obj.setWindowFlag(Qt.NoDropShadowWindowHint, True)
+            obj.setAttribute(Qt.WA_TranslucentBackground, True)
+        return False
 
 class Mark(QWidget):
     def __init__(self): super().__init__(); self.setFixedSize(26, 24)
@@ -108,9 +129,10 @@ class Icon(QPushButton):
     def set_kind(self, kind): self.kind = kind; self.update()
     def paintEvent(self, e):
         g = QPainter(self); g.setRenderHint(QPainter.Antialiasing); s = self.width(); main = self.kind in ("play", "pause")
-        g.setPen(Qt.NoPen if main else QPen(QColor(GOLD if self.underMouse() else LINE), 1.5))
-        g.setBrush(QColor("#ffcb5c" if self.underMouse() else GOLD) if main else QColor(PANEL))
-        g.drawEllipse(QRectF(1, 1, s - 2, s - 2))
+        hot, disc = self.underMouse(), QRectF(1, 1, s - 2, s - 2)
+        if main: glass(g, disc, s / 2, (242, 184, 59), 215 if hot else 180, 120)
+        else: glass(g, disc, s / 2, (255, 255, 255), 46 if hot else 26, 90 if hot else 60)
+        g.setPen(Qt.NoPen)
         g.translate(s / 2, s / 2); g.scale(s / 40, s / 40); g.setPen(Qt.NoPen); g.setBrush(QColor(BG if main else INK))
         tri = lambda *pts: g.drawPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
         k = self.kind
@@ -195,7 +217,7 @@ class Note(QWidget):
     BARS = 20
     def __init__(self, parent):
         super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
-        self.setAttribute(Qt.WA_ShowWithoutActivating); self.setWindowOpacity(0.93)
+        self.setAttribute(Qt.WA_ShowWithoutActivating); self.setAttribute(Qt.WA_TranslucentBackground)
         self.text, self.level = "", None
         self.setFont(QFont("Segoe UI", 12, QFont.DemiBold))
         self.timer = QTimer(self, singleShot=True); self.timer.timeout.connect(self.hide)
@@ -207,8 +229,7 @@ class Note(QWidget):
         self.timer.start(ms); self.update()
     def paintEvent(self, e):
         g = QPainter(self); w, h = self.width(), self.height()
-        g.fillRect(self.rect(), QColor(BG)); g.setPen(QColor(GOLD)); g.drawRect(0, 0, w - 1, h - 1)
-        g.fillRect(QRectF(0, 0, 4, h), QColor(GOLD)); g.setPen(QColor(INK))
+        glass(g, QRectF(self.rect()), 16, (10, 24, 18), 150, 90); g.setPen(QColor(INK))
         g.drawText(QRectF(18, 0, w - 30, 40), Qt.AlignVCenter | Qt.AlignLeft, g.fontMetrics().elidedText(self.text, Qt.ElideMiddle, w - 30))
         if self.level is None: return
         for i in range(self.BARS):
@@ -541,7 +562,7 @@ class Player(QMainWindow):
     def float_bar(self, on):
         if on:
             self.floater = QWidget(self, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-            self.floater.setAttribute(Qt.WA_ShowWithoutActivating); self.floater.setWindowOpacity(0.93)
+            self.floater.setAttribute(Qt.WA_ShowWithoutActivating); self.floater.setAttribute(Qt.WA_TranslucentBackground)
             hold = QVBoxLayout(self.floater); hold.setContentsMargins(0, 0, 0, 0); self.box.removeWidget(self.bar); hold.addWidget(self.bar)
         else:
             self.box.addWidget(self.bar)
@@ -889,24 +910,30 @@ def theme(app):
             (QPalette.Button, PANEL), (QPalette.ButtonText, INK), (QPalette.Highlight, GOLD), (QPalette.HighlightedText, BG),
             (QPalette.ToolTipBase, PANEL), (QPalette.ToolTipText, INK)]:
         pal.setColor(role, QColor(c))
-    app.setPalette(pal)
+    app.setPalette(pal); app.menus = GlassMenus(app); app.installEventFilter(app.menus)
     app.setStyleSheet(f"""
-        #head {{ background: {PANEL}; border-bottom: 2px solid {GOLD}; }}
-        #bar {{ background: {BG}; }}
-        #bar[floating="true"] {{ background: #091611; border: 1px solid {GOLD}; }}
+        QMainWindow {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0b2a20, stop:0.55 #07110d, stop:1 #1a2a1c); }}
+        #head {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,40), stop:1 rgba(255,255,255,12));
+                 border-bottom: 1px solid rgba(255,255,255,48); }}
+        #bar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,34), stop:1 rgba(255,255,255,10));
+                border-top: 1px solid rgba(255,255,255,56); }}
+        #bar[floating="true"] {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,62), stop:0.5 rgba(16,34,27,150), stop:1 rgba(255,255,255,26));
+                border: 1px solid rgba(255,255,255,90); border-radius: 26px; }}
         QTabWidget::pane {{ border: 1px solid {LINE}; }}
         QTabBar::tab {{ padding: 6px 16px; }}
         QTabBar::tab:selected {{ color: {GOLD}; border-bottom: 2px solid {GOLD}; }}
         #brand {{ font: 800 16px "Segoe UI"; letter-spacing: 2px; }}
         #title {{ color: {DIM}; font-size: 13px; }}
         #time {{ color: {GREEN}; font: 13px Consolas, monospace; }}
-        #chip {{ background: transparent; border: 1px solid {LINE}; border-radius: 11px; padding: 3px 13px; min-height: 18px; }}
-        #chip:hover {{ border-color: {GOLD}; color: {GOLD}; }}
+        #chip {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,48), stop:1 rgba(255,255,255,14));
+                 border: 1px solid rgba(255,255,255,70); border-radius: 12px; padding: 3px 13px; min-height: 18px; }}
+        #chip:hover {{ border-color: {GOLD}; color: {GOLD}; background: rgba(255,255,255,50); }}
         #chip::menu-indicator {{ width: 0; }}
-        QComboBox {{ background: transparent; border: 1px solid {LINE}; border-radius: 11px; padding: 2px 10px; min-width: 42px; min-height: 20px; }}
-        QMenu {{ background: {PANEL}; border: 1px solid {GOLD}; padding: 4px; }}
-        QMenu::item {{ padding: 6px 28px; }}
-        QMenu::item:selected {{ background: {GOLD}; color: {BG}; }}
+        QComboBox {{ background: rgba(255,255,255,26); border: 1px solid rgba(255,255,255,70); border-radius: 12px; padding: 2px 10px; min-width: 42px; min-height: 20px; }}
+        QMenu {{ background: rgba(14,30,23,215); border: 1px solid rgba(255,255,255,80); border-radius: 14px; padding: 6px; }}
+        QMenu::item {{ padding: 6px 28px; border-radius: 9px; }}
+        QMenu::item:selected {{ background: rgba(242,184,59,235); color: {BG}; }}
+        QMenu::separator {{ height: 1px; background: rgba(255,255,255,40); margin: 4px 10px; }}
     """)
 
 def selftest(app, window, report, video):
