@@ -14,14 +14,14 @@ sys.path.insert(0, str(HERE))
 
 from PySide6.QtCore import Qt, QEvent, QUrl, QTimer, QSettings, QRectF, QPoint, QPointF, QObject, Signal, QLockFile
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPolygonF, QDesktopServices, QCursor, QLinearGradient, QPainterPath, QBitmap
+from PySide6.QtGui import QAction, QKeySequence, QColor, QFont, QIcon, QPainter, QPalette, QPen, QPolygonF, QDesktopServices, QCursor, QLinearGradient, QPainterPath, QImage
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedLayout, QPushButton, QLabel,
     QComboBox, QFileDialog, QInputDialog, QMenu, QMessageBox, QSizePolicy, QToolTip,
     QDialog, QFormLayout, QCheckBox, QSpinBox, QTextBrowser, QDialogButtonBox)
 import effects
 from effects import vlc
 
-VERSION = "1.8"   # set by build.sh
+VERSION = "1.8.1"   # set by build.sh
 AUTHOR, COMPANY = "Kayiira Tonny", "Wall5Treet Corporations"
 REPO = ""         # "owner/name" on GitHub, set by build.sh; empty = no update check
 BG, PANEL, LINE, GOLD, GREEN, INK, DIM = "#07110d", "#0e1c16", "#1f3a2e", "#f2b83b", "#2fd38a", "#f3efe2", "#7f9a8c"
@@ -56,21 +56,26 @@ def glass(g, rect, radius, tint=(255, 255, 255), alpha=26, edge=70):
     g.setPen(QPen(rim, 1.0)); g.setBrush(Qt.NoBrush)
     g.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius); g.restore()
 
-def blur_behind(widget):
-    """Windows 10 and 11: blur whatever is behind this window (the video), like frosted glass. True if Windows accepted it."""
-    if sys.platform != "win32": return False
-    try:
-        import ctypes
-        from ctypes import wintypes
-        class Accent(ctypes.Structure): _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int), ("tint", ctypes.c_uint), ("anim", ctypes.c_int)]
-        class Data(ctypes.Structure): _fields_ = [("attribute", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
-        accent = Accent(4, 2, 0x66140F0A, 0)       # acrylic blur; tint is AABBGGRR
-        data = Data(19, ctypes.cast(ctypes.pointer(accent), ctypes.c_void_p), ctypes.sizeof(accent))
-        call = ctypes.windll.user32.SetWindowCompositionAttribute
-        call.argtypes = [wintypes.HWND, ctypes.POINTER(Data)]
-        return bool(call(int(widget.winId()), ctypes.byref(data)))
-    except Exception:
-        return False
+class GlassPanel(QWidget):
+    """The floating control bar: frosted glass that shows a soft, blurred copy of the video behind it."""
+    def __init__(self, parent, flags):
+        super().__init__(parent, flags)
+        self.cur = self.prev = None; self.mix = 1.0
+        self.fade = QTimer(self, interval=30); self.fade.timeout.connect(self.step)
+    def set_backdrop(self, img):
+        self.prev, self.cur, self.mix = self.cur, img, 0.0 if img is not None and self.cur is not None else 1.0
+        if self.mix < 1: self.fade.start()
+        self.update()
+    def step(self):
+        self.mix = min(1.0, self.mix + 0.15); self.update()
+        if self.mix >= 1: self.fade.stop(); self.prev = None
+    def paintEvent(self, e):
+        g = QPainter(self); g.setRenderHint(QPainter.SmoothPixmapTransform); g.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect()); clip = QPainterPath(); clip.addRoundedRect(rect, 26, 26); g.setClipPath(clip)
+        g.fillRect(rect, QColor(8, 16, 12, 170))
+        if self.prev is not None and self.mix < 1: g.setOpacity(1 - self.mix); g.drawImage(rect, self.prev)
+        if self.cur is not None: g.setOpacity(self.mix if self.prev is not None else 1.0); g.drawImage(rect, self.cur)
+        g.setOpacity(1.0); g.fillRect(rect, QColor(8, 16, 12, 85)); g.setClipping(False); glass(g, rect, 26, (255, 255, 255), 18, 90)
 
 class GlassMenus(QObject):
     """Menus get rounded, see-through corners (set before the menu is first shown)."""
@@ -90,7 +95,7 @@ class Chart(QWidget):
     sliderMoved = Signal(int)
     def __init__(self):
         super().__init__(); self.total, self.pos, self.down = 0, 0, False
-        self.setFixedHeight(38); self.setMouseTracking(True); self.setCursor(Qt.PointingHandCursor); self.reseed("")
+        self.setFixedHeight(26); self.setMouseTracking(True); self.setCursor(Qt.PointingHandCursor); self.reseed("")
     def reseed(self, name):
         rng = random.Random(zlib.crc32(name.encode())); level = 0.5; self.levels = []
         for _ in range(240):
@@ -101,14 +106,14 @@ class Chart(QWidget):
     def setValue(self, v): self.pos = v; self.update()
     def isSliderDown(self): return self.down
     def paintEvent(self, e):
-        g = QPainter(self); w, h = self.width(), self.height()
-        n = max(20, w // 6); step = w / n; head = w * self.pos / self.total if self.total else 0
-        for i in range(n):
-            level, up = self.levels[i * len(self.levels) // n]; x = i * step; bar = 4 + level * (h - 10)
-            color = QColor(GREEN if up else GOLD) if x + step / 2 <= head else QColor(LINE)
-            g.fillRect(QRectF(x + 1, h - bar - 2, max(2.0, step - 2), bar), color)
-        g.fillRect(QRectF(0, h - 1, w, 1), QColor(LINE))
-        if self.total: g.fillRect(QRectF(min(w - 2, head), 0, 2, h), QColor(INK))
+        g = QPainter(self); g.setRenderHint(QPainter.Antialiasing); w, h = self.width(), self.height(); y = h / 2
+        g.setPen(Qt.NoPen); g.setBrush(QColor(255, 255, 255, 60)); g.drawRoundedRect(QRectF(0, y - 2, w, 4), 2, 2)
+        head = (w - 12) * self.pos / self.total + 6 if self.total else 6
+        if self.total:
+            g.setBrush(QColor(GOLD)); g.drawRoundedRect(QRectF(0, y - 2, head, 4), 2, 2)
+            r = 7 if self.underMouse() or self.down else 5
+            g.setBrush(QColor(0, 0, 0, 70)); g.drawEllipse(QPointF(head, y + 1), r + 1, r + 1)
+            g.setBrush(QColor("#fff7e0")); g.drawEllipse(QPointF(head, y), r, r)
     def _at(self, x): return int(max(0, min(1, x / max(1, self.width()))) * self.total)
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and self.total:
@@ -120,17 +125,18 @@ class Chart(QWidget):
     def mouseReleaseEvent(self, e): self.down = False
 
 class Level(Chart):
-    """Volume control: a row of rising bars."""
+    """Volume control: a thin line. Gold up to 100%, green above."""
     valueChanged = Signal(int)
     def __init__(self):
         super().__init__(); self.total = 200; self.setFixedSize(112, 24)
     def value(self): return self.pos
     def paintEvent(self, e):
-        g = QPainter(self)
-        for i in range(16):
-            bar = 4 + i * 1.3; step = (i + 1) * 12.5
-            on = GREEN if step > 100 else GOLD
-            g.fillRect(QRectF(i * 7, 24 - bar, 5, bar), QColor(on if step - 6 <= self.pos else LINE))
+        g = QPainter(self); g.setRenderHint(QPainter.Antialiasing); w, y = self.width(), self.height() / 2
+        g.setPen(Qt.NoPen); g.setBrush(QColor(255, 255, 255, 60)); g.drawRoundedRect(QRectF(0, y - 2, w, 4), 2, 2)
+        at = (w - 10) * self.pos / 200 + 5
+        g.setBrush(QColor(GOLD if self.pos <= 100 else GREEN)); g.drawRoundedRect(QRectF(0, y - 2, at, 4), 2, 2)
+        g.setBrush(QColor(255, 255, 255, 120)); g.drawRect(QRectF((w - 10) / 2 + 4.5, y - 5, 1, 10))      # the 100% mark
+        g.setBrush(QColor("#fff7e0")); g.drawEllipse(QPointF(at, y), 5.5, 5.5)
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton: self.down = True; self._set(e)
     def mouseMoveEvent(self, e):
@@ -371,7 +377,9 @@ class Player(QMainWindow):
         self.release, self.installer, self.downloading = None, "", False
         self.updates = Updates(self); self.updates.result.connect(self.on_update)
         self.updates.progress.connect(self.on_download); self.updates.finished.connect(self.on_downloaded)
+        self.snap = os.path.join(tempfile.gettempdir(), f"Wall5Treet-glass-{os.getpid()}.png")
         self.build_ui(); self.build_menus(); self.build_offer(); self.float_bar(True)
+        self.glass = QTimer(self, interval=700); self.glass.timeout.connect(self.glass_tick); self.glass.start()
         self.build_engine()
         self.screen.resized.connect(self.fit_picture)
         self.screen.clicked.connect(self.toggle); self.screen.doubled.connect(self.toggle_full)
@@ -575,16 +583,31 @@ class Player(QMainWindow):
         area = self.screen.rect(); origin = self.screen.mapToGlobal(area.topLeft())
         w = min(area.width() - 40, 1040); self.bar.layout().activate(); h = self.bar.sizeHint().height()
         self.floater.setGeometry(origin.x() + (area.width() - w) // 2, origin.y() + area.height() - h - 24, w, h)
-        if self.floater.size() != getattr(self, "mask_size", None):      # round the window itself, so the blur has the same shape
-            self.mask_size = self.floater.size(); mask = QBitmap(w, h); mask.fill(Qt.color0)
-            g = QPainter(mask); g.setRenderHint(QPainter.Antialiasing); g.setBrush(Qt.color1); g.setPen(Qt.NoPen); g.drawRoundedRect(0, 0, w, h, 26, 26); g.end()
-            self.floater.setMask(mask)
+    def glass_tick(self):
+        """Once in a while, take a tiny picture of the video; the bar shows it blurred."""
+        if not self.floater or self.floater.isHidden() or self.isMinimized(): return
+        if self.index < 0 or not self.mp.has_vout(): return self.floater.set_backdrop(None)
+        try: self.mp.video_take_snapshot(0, self.snap, 160, 0)
+        except Exception: return
+        QTimer.singleShot(200, self.glass_load)
+    def glass_load(self):
+        if not self.floater or not os.path.isfile(self.snap): return
+        shot = QImage(self.snap)
+        if shot.isNull(): return
+        origin = self.screen.mapToGlobal(QPoint(0, 0)); bar = self.floater.geometry().translated(-origin)
+        sw, sh = self.screen.width(), self.screen.height(); vw, vh = shot.width(), shot.height()
+        if self.aspect in ("stretch", "fill"): pic = QRectF(0, 0, sw, sh)
+        else:
+            k = min(sw / vw, sh / vh); pic = QRectF((sw - vw * k) / 2, (sh - vh * k) / 2, vw * k, vh * k)
+        small = 8; canvas = QImage(max(2, bar.width() // small), max(2, bar.height() // small), QImage.Format_ARGB32); canvas.fill(QColor(0, 0, 0))
+        g = QPainter(canvas); g.setRenderHint(QPainter.SmoothPixmapTransform)
+        g.drawImage(QRectF((pic.x() - bar.x()) / small, (pic.y() - bar.y()) / small, pic.width() / small, pic.height() / small), shot); g.end()
+        for _ in range(2):     # blur: shrink and grow again
+            canvas = canvas.scaled(max(2, canvas.width() // 3), max(2, canvas.height() // 3), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        self.floater.set_backdrop(canvas)
     def show_controls(self):
         """The controls float over the picture in a window of frosted glass."""
         self.idle.setInterval(self.pref("hide_after") * 1000); self.place_controls(); self.floater.show()
-        if not getattr(self, "blurred", False):
-            self.blurred = blur_behind(self.floater); self.bar.setProperty("blur", self.blurred)
-            self.bar.style().unpolish(self.bar); self.bar.style().polish(self.bar)
         self.idle.start()
     def showEvent(self, e):
         super().showEvent(e)
@@ -592,7 +615,7 @@ class Player(QMainWindow):
     def float_bar(self, on):
         if on and self.floater: return
         if on:
-            self.floater = QWidget(self, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
+            self.floater = GlassPanel(self, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
             self.floater.setAttribute(Qt.WA_ShowWithoutActivating); self.floater.setAttribute(Qt.WA_TranslucentBackground)
             hold = QVBoxLayout(self.floater); hold.setContentsMargins(0, 0, 0, 0); self.box.removeWidget(self.bar); hold.addWidget(self.bar)
         else:
@@ -937,6 +960,8 @@ class Player(QMainWindow):
         self.place_controls()
     def closeEvent(self, e):
         if self.single: self.single.close()
+        try: os.remove(self.snap)
+        except OSError: pass
         self.save_position(); self.poller.stop(); self.saver.stop(); self.rebuild.stop(); self.leave_full(); self.note.hide(); self.mp.stop(); super().closeEvent(e)
 
 def theme(app):
@@ -952,9 +977,7 @@ def theme(app):
                  border-bottom: 1px solid rgba(255,255,255,48); }}
         #bar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,34), stop:1 rgba(255,255,255,10));
                 border-top: 1px solid rgba(255,255,255,56); }}
-        #bar[floating="true"] {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,70), stop:0.5 rgba(12,28,21,125), stop:1 rgba(255,255,255,34));
-                border: 1px solid rgba(255,255,255,100); border-radius: 26px; }}
-        #bar[floating="true"][blur="true"] {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,60), stop:0.5 rgba(12,28,21,40), stop:1 rgba(255,255,255,28)); }}
+        #bar[floating="true"] {{ background: transparent; border: none; }}
         QTabWidget::pane {{ border: 1px solid {LINE}; }}
         QTabBar::tab {{ padding: 6px 16px; }}
         QTabBar::tab:selected {{ color: {GOLD}; border-bottom: 2px solid {GOLD}; }}
